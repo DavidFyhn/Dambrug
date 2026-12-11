@@ -1,0 +1,85 @@
+export type Dam = {
+  id: number
+  tank: string | null
+  status: string | null
+  fishAmount: number | null
+  avgWeightGr: number | null
+  maalVaegtGr: number | null
+  biomassKg: number | null
+  tempC: number | null
+  feedFedKg: number | null
+  foderId: number | null
+  fodertype: string | null
+  feeder: string | null
+  pipe: string | null
+  sidsteUpdateDato: string | null
+  /** Best Practice FCR at the current average weight. */
+  fcr: number | null
+  /** Suggested feed (kg) to reach maalVaegtGr. */
+  foderForslagKg: number | null
+}
+
+export type UpdateDam = {
+  tank: string
+  status: string
+  fishAmount: number
+  biomassKg: number
+  tempC: number | null
+  feedFedKg: number
+  maalVaegtGr: number | null
+  foderId: number | null
+  feeder: string | null
+  pipe: string | null
+}
+
+export type Foder = {
+  id: number
+  fodertype: string
+  foderkoefficient: number
+  pilleStorrelseMm: number
+}
+
+/** Field errors from the server, keyed by field name (e.g. "tank"). */
+export class ValidationError extends Error {
+  constructor(public readonly errors: Record<string, string[]>) {
+    super('Nogle felter er ikke udfyldt korrekt.')
+  }
+}
+
+export async function fetchDamme(dambrugId: number, signal?: AbortSignal): Promise<Dam[]> {
+  const response = await fetch(`/api/dambrug/${dambrugId}/damme`, { signal })
+  if (!response.ok) {
+    throw new Error(`Kunne ikke hente damme (${response.status})`)
+  }
+  return response.json()
+}
+
+export async function updateDam(dambrugId: number, damId: number, dam: UpdateDam): Promise<Dam> {
+  const response = await fetch(`/api/dambrug/${dambrugId}/damme/${damId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(dam),
+  })
+
+  if (response.status === 400) {
+    const problem: { errors?: Record<string, string[]> } = await response.json().catch(() => ({}))
+    if (problem.errors) {
+      throw new ValidationError(problem.errors)
+    }
+  }
+  if (response.status === 404) {
+    throw new Error('Dammen findes ikke længere.')
+  }
+  if (!response.ok) {
+    throw new Error(`Kunne ikke gemme dammen (${response.status})`)
+  }
+  return response.json()
+}
+
+export async function fetchFoder(signal?: AbortSignal): Promise<Foder[]> {
+  const response = await fetch('/api/foder', { signal })
+  if (!response.ok) {
+    throw new Error(`Kunne ikke hente fodertyper (${response.status})`)
+  }
+  return response.json()
+}

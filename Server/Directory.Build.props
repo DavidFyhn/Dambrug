@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Run on the newest installed .NET runtime (9, 10, 11...) when .NET 9 itself is not installed. -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+</Project>

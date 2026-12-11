@@ -1,0 +1,142 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #1f2933;
+  background: #f7f9fa;
+}
+
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 14px;
+}
+
+th,
+td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #e1e5e9;
+  text-align: left;
+  white-space: nowrap;
+}
+
+thead th {
+  background: #eef2f5;
+  font-weight: 600;
+}
+
+tbody th {
+  font-weight: 600;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+[role='alert'] {
+  color: #b42318;
+}
+
+button {
+  font: inherit;
+  padding: 6px 14px;
+  border: 1px solid #c3cad1;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #eef2f5;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button.primary {
+  border-color: #1d5c8c;
+  background: #1d5c8c;
+  color: #fff;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #174a71;
+}
+
+dialog {
+  width: min(640px, calc(100vw - 32px));
+  border: none;
+  border-radius: 10px;
+  padding: 24px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+
+dialog::backdrop {
+  background: rgba(15, 23, 32, 0.45);
+}
+
+dialog h2 {
+  margin-top: 0;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 18px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.field > span {
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #c3cad1;
+  border-radius: 6px;
+}
+
+.field output {
+  padding: 6px 0;
+}
+
+.field small {
+  color: #5f6b76;
+}
+
+.field small.field-error {
+  color: #b42318;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
