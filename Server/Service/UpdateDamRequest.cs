@@ -7,7 +7,6 @@ public record UpdateDamRequest(
     decimal BiomassKg,
     decimal? TempC,
     decimal FeedFedKg,
-    decimal? MaalVaegtGr,
     int? FoderId,
     string? Feeder,
     string? Pipe);

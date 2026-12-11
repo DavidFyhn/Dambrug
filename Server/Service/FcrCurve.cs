@@ -27,28 +27,4 @@ public class FcrCurve
         var (w1, f1) = points[upper];
         return f0 + (f1 - f0) * (weightGr - w0) / (w1 - w0);
     }
-
-    /// <summary>
-    /// Grams of feed one fish needs to grow from <paramref name="fromGr"/> to <paramref name="toGr"/>.
-    /// The FCR changes as the fish grows, so this adds up FCR x growth along the curve.
-    /// </summary>
-    public decimal FeedPerFishGr(decimal fromGr, decimal toGr)
-    {
-        if (toGr <= fromGr) return 0m;
-
-        var stops = points.Select(p => p.Weight)
-            .Where(w => w > fromGr && w < toGr)
-            .Prepend(fromGr)
-            .Append(toGr)
-            .ToArray();
-
-        var feed = 0m;
-        for (var i = 0; i < stops.Length - 1; i++)
-        {
-            // FCR is a straight line between stops, so the trapezoid rule is exact here.
-            feed += (FcrAt(stops[i]) + FcrAt(stops[i + 1])) / 2 * (stops[i + 1] - stops[i]);
-        }
-
-        return feed;
-    }
 }

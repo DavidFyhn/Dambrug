@@ -19,7 +19,11 @@ public class FoderRepository(NpgsqlDataSource database) : IFoderRepository
         var foder = new List<Foder>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            foder.Add(new Foder(reader.GetInt32(0), reader.GetString(1), reader.GetDecimal(2), reader.GetDecimal(3)));
+            foder.Add(new Foder(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetDecimal(2),
+                reader.IsDBNull(3) ? null : reader.GetDecimal(3)));
         }
 
         return foder;

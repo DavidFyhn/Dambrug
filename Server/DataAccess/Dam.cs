@@ -6,7 +6,6 @@ public record Dam(
     string? Status,
     int? FishAmount,
     decimal? AvgWeightGr,
-    decimal? MaalVaegtGr,
     decimal? BiomassKg,
     decimal? TempC,
     decimal? FeedFedKg,
@@ -23,7 +22,6 @@ public record DamUpdate(
     decimal BiomassKg,
     decimal? TempC,
     decimal FeedFedKg,
-    decimal? MaalVaegtGr,
     int? FoderId,
     string? Feeder,
     string? Pipe);

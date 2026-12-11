@@ -10,20 +10,23 @@ public interface IDammeService
     Task<DamDto?> UpdateAsync(int dambrugId, int damId, UpdateDamRequest request, CancellationToken cancellationToken = default);
 }
 
-public class DammeService(IDammeRepository repository, IFoderRepository foderRepository, IFcrRepository fcrRepository)
-    : IDammeService
+public class DammeService(
+    IDammeRepository repository,
+    IFoderRepository foderRepository,
+    IFcrRepository fcrRepository,
+    IFoderAnbefalingRepository anbefalingRepository) : IDammeService
 {
     // Limits from the database columns: numeric(14,3) for kg and numeric(5,2) for temperature.
     private const decimal MaxKg = 99_999_999_999.999m;
     private const decimal MaxAbsTempC = 999.99m;
-    private const decimal MaxWeightGr = 999_999.99m;
 
     public async Task<List<DamDto>> GetForDambrugAsync(int dambrugId, CancellationToken cancellationToken = default)
     {
         EnsurePositive(dambrugId, nameof(dambrugId));
         var damme = await repository.GetByDambrugAsync(dambrugId, cancellationToken);
         var curve = await LoadCurveAsync(cancellationToken);
-        return damme.Select(dam => ToDto(dam, curve)).ToList();
+        var tabeller = await LoadFoderTabellerAsync(damme, cancellationToken);
+        return damme.Select(dam => ToDto(dam, curve, tabeller)).ToList();
     }
 
     public async Task<DamDto?> UpdateAsync(int dambrugId, int damId, UpdateDamRequest request, CancellationToken cancellationToken = default)
@@ -56,13 +59,6 @@ public class DammeService(IDammeRepository repository, IFoderRepository foderRep
             else if (Decimals(temp) > 2) Error("tempC", "Temperaturen må højst have 2 decimaler.");
         }
 
-        if (request.MaalVaegtGr is { } maal)
-        {
-            if (maal <= 0) Error("maalVaegtGr", "Målvægten skal være større end 0.");
-            else if (maal > MaxWeightGr) Error("maalVaegtGr", "Målvægten er for stor.");
-            else if (Decimals(maal) > 2) Error("maalVaegtGr", "Målvægten må højst have 2 decimaler.");
-        }
-
         if (request.FoderId is { } foderId && !await foderRepository.ExistsAsync(foderId, cancellationToken))
         {
             Error("foderId", "Fodertypen findes ikke.");
@@ -80,12 +76,17 @@ public class DammeService(IDammeRepository repository, IFoderRepository foderRep
             request.BiomassKg,
             request.TempC,
             request.FeedFedKg,
-            request.MaalVaegtGr,
             request.FoderId,
             Clean(request.Feeder),
             Clean(request.Pipe)), cancellationToken);
 
-        return updated is null ? null : ToDto(updated, await LoadCurveAsync(cancellationToken));
+        if (updated is null)
+        {
+            return null;
+        }
+
+        var tabeller = await LoadFoderTabellerAsync([updated], cancellationToken);
+        return ToDto(updated, await LoadCurveAsync(cancellationToken), tabeller);
     }
 
     private static void EnsurePositive(int id, string name)
@@ -109,35 +110,69 @@ public class DammeService(IDammeRepository repository, IFoderRepository foderRep
         return points.Count == 0 ? null : new FcrCurve(points.Select(p => (p.VaegtGr, p.FcrBestPractice)));
     }
 
-    /// <summary>
-    /// Feed in kg to grow every fish in the pond from its current average weight to the target weight.
-    /// Null when the pond has no fish, no average weight or no target; 0 when the target is already reached.
-    /// </summary>
-    public static decimal? FoderForslagKg(Dam dam, FcrCurve? curve)
+    /// <summary>Loads the feeding tables for the feed types the ponds use, keyed by foder id.</summary>
+    private async Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(IEnumerable<Dam> damme, CancellationToken cancellationToken)
     {
-        if (curve is null || dam.FishAmount is not > 0 || dam.AvgWeightGr is not { } current || dam.MaalVaegtGr is not { } target)
-        {
-            return null;
-        }
-
-        return Math.Round(curve.FeedPerFishGr(current, target) * dam.FishAmount.Value / 1000m, 3);
+        var foderIds = damme.Where(d => d.FoderId is not null).Select(d => d.FoderId!.Value).Distinct().ToArray();
+        var rows = await anbefalingRepository.GetForFoderAsync(foderIds, cancellationToken);
+        return foderIds.ToDictionary(id => id, id => new FoderTabel(rows.Where(r => r.FoderId == id)));
     }
 
-    private static DamDto ToDto(Dam dam, FcrCurve? curve) => new(
-        dam.Id,
-        dam.Tank,
-        dam.Status,
-        dam.FishAmount,
-        dam.AvgWeightGr,
-        dam.MaalVaegtGr,
-        dam.BiomassKg,
-        dam.TempC,
-        dam.FeedFedKg,
-        dam.FoderId,
-        dam.Fodertype,
-        dam.Feeder,
-        dam.Pipe,
-        dam.SidsteUpdateDato,
-        curve is not null && dam.AvgWeightGr is { } weight ? Math.Round(curve.FcrAt(weight), 2) : null,
-        FoderForslagKg(dam, curve));
+    /// <summary>
+    /// Suggested feed per day at 100 % growth: biomass x recommended % from the feed's table at the pond's
+    /// fish size and temperature. Expected growth per day = suggested feed / FCR at the current weight.
+    /// </summary>
+    public static (decimal? Pct, decimal? PilleMm, decimal? FoderKg, decimal? TilvaekstKg, string? Besked) Forslag(
+        Dam dam, FcrCurve? curve, IReadOnlyDictionary<int, FoderTabel> tabeller)
+    {
+        if (dam.FishAmount is not > 0 || dam.AvgWeightGr is not { } weight || dam.BiomassKg is not { } biomass)
+        {
+            return (null, null, null, null, null);
+        }
+
+        if (dam.FoderId is not { } foderId || !tabeller.TryGetValue(foderId, out var tabel))
+        {
+            return (null, null, null, null, "Vælg en fodertype for at få et foderforslag.");
+        }
+
+        if (dam.TempC is not { } temp)
+        {
+            return (null, null, null, null, "Angiv temperaturen for at få et foderforslag.");
+        }
+
+        var opslag = tabel.Opslag(weight, temp);
+        if (opslag.Pct is not { } pct)
+        {
+            return (null, opslag.PilleMm, null, null, opslag.Besked);
+        }
+
+        var foderKg = biomass * pct / 100m;
+        decimal? tilvaekstKg = curve is null ? null : Math.Round(foderKg / curve.FcrAt(weight), 2, MidpointRounding.AwayFromZero);
+        return (Math.Round(pct, 3, MidpointRounding.AwayFromZero), opslag.PilleMm, Math.Round(foderKg, 2, MidpointRounding.AwayFromZero), tilvaekstKg, null);
+    }
+
+    private static DamDto ToDto(Dam dam, FcrCurve? curve, IReadOnlyDictionary<int, FoderTabel> tabeller)
+    {
+        var forslag = Forslag(dam, curve, tabeller);
+        return new DamDto(
+            dam.Id,
+            dam.Tank,
+            dam.Status,
+            dam.FishAmount,
+            dam.AvgWeightGr,
+            dam.BiomassKg,
+            dam.TempC,
+            dam.FeedFedKg,
+            dam.FoderId,
+            dam.Fodertype,
+            dam.Feeder,
+            dam.Pipe,
+            dam.SidsteUpdateDato,
+            curve is not null && dam.AvgWeightGr is { } weight ? Math.Round(curve.FcrAt(weight), 2, MidpointRounding.AwayFromZero) : null,
+            forslag.Pct,
+            forslag.PilleMm,
+            forslag.FoderKg,
+            forslag.TilvaekstKg,
+            forslag.Besked);
+    }
 }

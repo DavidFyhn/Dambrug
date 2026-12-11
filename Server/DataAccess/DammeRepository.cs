@@ -5,7 +5,7 @@ namespace DataAccess;
 public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
 {
     private const string SelectDam = """
-        SELECT d.id, d.tank, d.status, d.fish_amount, d.avg_weight_gr, d.maal_vaegt_gr, d.biomass_kg,
+        SELECT d.id, d.tank, d.status, d.fish_amount, d.avg_weight_gr, d.biomass_kg,
                d.temp_c, d.feed_fed_kg, d.foder_id, f.fodertype, d.feeder, d.pipe, d.sidste_update_dato
         FROM damme d
         LEFT JOIN foder f ON f.id = d.foder_id
@@ -37,7 +37,7 @@ public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
             WITH updated AS (
                 UPDATE damme
                 SET tank = $3, status = $4, fish_amount = $5, biomass_kg = $6, temp_c = $7,
-                    feed_fed_kg = $8, foder_id = $9, feeder = $10, pipe = $11, maal_vaegt_gr = $12
+                    feed_fed_kg = $8, foder_id = $9, feeder = $10, pipe = $11
                 WHERE id = $1 AND dambrug_id = $2
                 RETURNING *
             )
@@ -54,7 +54,6 @@ public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
         command.Parameters.Add(new NpgsqlParameter<int?> { TypedValue = update.FoderId });
         command.Parameters.Add(new NpgsqlParameter<string?> { TypedValue = update.Feeder });
         command.Parameters.Add(new NpgsqlParameter<string?> { TypedValue = update.Pipe });
-        command.Parameters.Add(new NpgsqlParameter<decimal?> { TypedValue = update.MaalVaegtGr });
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadDam(reader) : null;
@@ -69,12 +68,11 @@ public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
         NullableValue<decimal>(reader, 5),
         NullableValue<decimal>(reader, 6),
         NullableValue<decimal>(reader, 7),
-        NullableValue<decimal>(reader, 8),
-        NullableValue<int>(reader, 9),
+        NullableValue<int>(reader, 8),
+        Nullable<string>(reader, 9),
         Nullable<string>(reader, 10),
         Nullable<string>(reader, 11),
-        Nullable<string>(reader, 12),
-        NullableValue<DateTimeOffset>(reader, 13));
+        NullableValue<DateTimeOffset>(reader, 12));
 
     private static T? Nullable<T>(NpgsqlDataReader reader, int ordinal) where T : class =>
         reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<T>(ordinal);

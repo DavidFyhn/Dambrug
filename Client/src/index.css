@@ -140,3 +140,9 @@ dialog h2 {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+td.note {
+  color: #5f6b76;
+  font-size: 13px;
+  white-space: normal;
+}

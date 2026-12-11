@@ -2,7 +2,7 @@ using DataAccess;
 
 namespace Service;
 
-public record FoderDto(int Id, string Fodertype, decimal Foderkoefficient, decimal PilleStorrelseMm);
+public record FoderDto(int Id, string Fodertype, decimal? Foderkoefficient, decimal? PilleStorrelseMm);
 
 public interface IFoderService
 {

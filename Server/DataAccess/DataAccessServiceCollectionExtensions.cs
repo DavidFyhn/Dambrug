@@ -10,6 +10,7 @@ public static class DataAccessServiceCollectionExtensions
         services.AddSingleton<IDammeRepository, DammeRepository>();
         services.AddSingleton<IFoderRepository, FoderRepository>();
         services.AddSingleton<IFcrRepository, FcrRepository>();
+        services.AddSingleton<IFoderAnbefalingRepository, FoderAnbefalingRepository>();
         return services;
     }
 }

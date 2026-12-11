@@ -16,7 +16,6 @@ type Form = {
   biomassKg: string
   tempC: string
   feedFedKg: string
-  maalVaegtGr: string
   foderId: string
   feeder: string
   pipe: string
@@ -36,7 +35,6 @@ function toForm(dam: Dam): Form {
     biomassKg: num(dam.biomassKg),
     tempC: num(dam.tempC),
     feedFedKg: num(dam.feedFedKg),
-    maalVaegtGr: num(dam.maalVaegtGr),
     foderId: num(dam.foderId),
     feeder: text(dam.feeder),
     pipe: text(dam.pipe),
@@ -61,7 +59,6 @@ function toRequest(form: Form): { request?: UpdateDam; errors: Errors } {
     biomassKg: required('biomassKg'),
     feedFedKg: required('feedFedKg'),
     tempC: form.tempC.trim() === '' ? null : Number(form.tempC),
-    maalVaegtGr: form.maalVaegtGr.trim() === '' ? null : Number(form.maalVaegtGr),
     foderId: form.foderId === '' ? null : Number(form.foderId),
     feeder: form.feeder,
     pipe: form.pipe,
@@ -135,8 +132,6 @@ export function EditDamDialog({ dambrugId, dam, foder, onSaved, onClose }: Props
             <output>{avgWeight}</output>
             <small>Beregnes ud fra biomasse og antal fisk.</small>
           </div>
-          {field('maalVaegtGr', 'Målvægt (g)',
-            <input type="number" inputMode="decimal" min={0} step={0.01} value={form.maalVaegtGr} onChange={set('maalVaegtGr')} />)}
           {field('tempC', 'Temp. (°C)',
             <input type="number" inputMode="decimal" step={0.01} value={form.tempC} onChange={set('tempC')} />)}
           {field('feedFedKg', 'Fodret (kg)',

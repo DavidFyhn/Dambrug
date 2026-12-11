@@ -4,7 +4,6 @@ export type Dam = {
   status: string | null
   fishAmount: number | null
   avgWeightGr: number | null
-  maalVaegtGr: number | null
   biomassKg: number | null
   tempC: number | null
   feedFedKg: number | null
@@ -15,8 +14,16 @@ export type Dam = {
   sidsteUpdateDato: string | null
   /** Best Practice FCR at the current average weight. */
   fcr: number | null
-  /** Suggested feed (kg) to reach maalVaegtGr. */
+  /** Recommended feed per day in % of biomass at 100 % growth. */
+  anbefalingPct: number | null
+  /** Recommended pellet size (mm) for the fish size. */
+  anbefaletPilleMm: number | null
+  /** Suggested feed per day (kg). */
   foderForslagKg: number | null
+  /** Expected growth per day (kg) when fed the suggestion. */
+  forventetTilvaekstKg: number | null
+  /** Why there is no suggestion, if there isn't one. */
+  forslagBesked: string | null
 }
 
 export type UpdateDam = {
@@ -26,7 +33,6 @@ export type UpdateDam = {
   biomassKg: number
   tempC: number | null
   feedFedKg: number
-  maalVaegtGr: number | null
   foderId: number | null
   feeder: string | null
   pipe: string | null
@@ -35,8 +41,8 @@ export type UpdateDam = {
 export type Foder = {
   id: number
   fodertype: string
-  foderkoefficient: number
-  pilleStorrelseMm: number
+  foderkoefficient: number | null
+  pilleStorrelseMm: number | null
 }
 
 /** Field errors from the server, keyed by field name (e.g. "tank"). */

@@ -72,9 +72,11 @@ export function DammePage({ dambrugId }: { dambrugId: number }) {
               <th scope="col">Status</th>
               <th scope="col" className="num">Antal fisk</th>
               <th scope="col" className="num">Gns. vægt (g)</th>
-              <th scope="col" className="num">Målvægt (g)</th>
               <th scope="col" className="num"><abbr title="Foderkvotient (Best Practice) ved nuværende vægt">FCR</abbr></th>
-              <th scope="col" className="num"><abbr title="Foder der skal til for at nå målvægten">Foderforslag (kg)</abbr></th>
+              <th scope="col" className="num"><abbr title="Anbefalet foder pr. dag i % af biomassen ved 100 % vækst">Foder %/dag</abbr></th>
+              <th scope="col" className="num"><abbr title="Biomasse × foder %/dag">Foderforslag (kg/dag)</abbr></th>
+              <th scope="col" className="num"><abbr title="Foderforslag ÷ FCR">Forv. tilvækst (kg/dag)</abbr></th>
+              <th scope="col" className="num">Pille (mm)</th>
               <th scope="col" className="num">Biomasse (kg)</th>
               <th scope="col" className="num">Temp. (°C)</th>
               <th scope="col" className="num">Fodret (kg)</th>
@@ -92,9 +94,17 @@ export function DammePage({ dambrugId }: { dambrugId: number }) {
                 <td>{formatText(dam.status)}</td>
                 <td className="num">{formatNumber(dam.fishAmount)}</td>
                 <td className="num">{formatNumber(dam.avgWeightGr)}</td>
-                <td className="num">{formatNumber(dam.maalVaegtGr)}</td>
                 <td className="num">{formatNumber(dam.fcr)}</td>
-                <td className="num">{formatNumber(dam.foderForslagKg)}</td>
+                {dam.forslagBesked ? (
+                  <td colSpan={3} className="note">{dam.forslagBesked}</td>
+                ) : (
+                  <>
+                    <td className="num">{formatNumber(dam.anbefalingPct)}</td>
+                    <td className="num">{formatNumber(dam.foderForslagKg)}</td>
+                    <td className="num">{formatNumber(dam.forventetTilvaekstKg)}</td>
+                  </>
+                )}
+                <td className="num">{formatNumber(dam.anbefaletPilleMm)}</td>
                 <td className="num">{formatNumber(dam.biomassKg)}</td>
                 <td className="num">{formatNumber(dam.tempC)}</td>
                 <td className="num">{formatNumber(dam.feedFedKg)}</td>
