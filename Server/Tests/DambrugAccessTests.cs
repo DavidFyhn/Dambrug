@@ -145,6 +145,22 @@ public sealed class DambrugAccessTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(damId == dambrugId * 101 ? Pond(damId, request.Tank) : null);
 
+        public Task<DamDto?> TilfoejFiskAsync(int dambrugId, int damId, TilfoejFiskRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(damId == dambrugId * 101 ? Pond(damId, "Pond") : null);
+
+        public Task<List<HaendelseDto>?> GetHistorikAsync(int dambrugId, int damId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<List<HaendelseDto>?>(damId == dambrugId * 101 ? [] : null);
+
+        public Task<DamDto?> FjernFiskAsync(int dambrugId, int damId, FjernFiskRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(damId == dambrugId * 101 ? Pond(damId, "Pond") : null);
+
+        public Task<FlytResultat?> FlytFiskAsync(int dambrugId, int fraDamId, FlytFiskRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(fraDamId == dambrugId * 101 ? new FlytResultat(Pond(fraDamId, "Pond"), Pond(fraDamId + 1, "Other")) : null);
+
         private static DamDto Pond(int id, string? name) =>
             new(id, name, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }

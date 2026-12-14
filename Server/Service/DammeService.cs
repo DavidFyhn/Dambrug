@@ -10,17 +10,44 @@ public interface IDammeService
 
     /// <summary>Returns null if the pond does not exist or belongs to another dambrug.</summary>
     Task<DamDto?> UpdateAsync(int dambrugId, int damId, UpdateDamRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Adds fish from a purchase or hatching and records it in the pond's history.
+    /// Returns null if the pond does not exist or belongs to another dambrug.
+    /// </summary>
+    Task<DamDto?> TilfoejFiskAsync(int dambrugId, int damId, TilfoejFiskRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>The pond's history, newest first. Returns null if the pond does not exist or belongs to another dambrug.</summary>
+    Task<List<HaendelseDto>?> GetHistorikAsync(int dambrugId, int damId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Takes fish out of a pond (død, salg, fejlberegning) and records it in the history.
+    /// Returns null if the pond does not exist or belongs to another dambrug.
+    /// </summary>
+    Task<DamDto?> FjernFiskAsync(int dambrugId, int damId, FjernFiskRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Moves fish to another pond of the same dambrug and records it in both histories.
+    /// Returns null if the source pond does not exist or belongs to another dambrug.
+    /// </summary>
+    Task<FlytResultat?> FlytFiskAsync(int dambrugId, int fraDamId, FlytFiskRequest request, CancellationToken cancellationToken = default);
 }
 
 public class DammeService(
     IDammeRepository repository,
     IFoderRepository foderRepository,
     IFcrRepository fcrRepository,
-    IFoderAnbefalingRepository anbefalingRepository) : IDammeService
+    IFoderAnbefalingRepository anbefalingRepository,
+    IFiskeartRepository fiskeartRepository,
+    IHaendelseRepository haendelseRepository,
+    TimeProvider timeProvider) : IDammeService
 {
-    // Limits from the database columns: numeric(14,3) for kg and numeric(5,2) for temperature.
+    // Limits from the database columns: numeric(14,3) for kg, numeric(5,2) for temperature,
+    // numeric(8,2) for an average weight in grams.
     private const decimal MaxKg = 99_999_999_999.999m;
     private const decimal MaxAbsTempC = 999.99m;
+    private const decimal MaxWeightGr = 999_999.99m;
+    private const int MaxNoteLength = 500;
 
     public async Task<List<DamDto>> GetForDambrugAsync(int dambrugId, CancellationToken cancellationToken = default)
     {
@@ -34,10 +61,10 @@ public class DammeService(
     public async Task<DamDto> CreateAsync(int dambrugId, UpdateDamRequest request, CancellationToken cancellationToken = default)
     {
         EnsurePositive(dambrugId, nameof(dambrugId));
-        var input = await ValidateAsync(request, cancellationToken);
+        var (input, rettelse) = await ValidateAsync(request, cancellationToken);
         var curve = await LoadCurveAsync(cancellationToken);
         var tables = await LoadFoderTabellerAsync(input.FoderId is { } id ? [id] : [], cancellationToken);
-        var created = await repository.CreateAsync(dambrugId, input, cancellationToken);
+        var created = await repository.CreateAsync(dambrugId, input, rettelse, cancellationToken);
         return ToDto(created, curve, tables);
     }
 
@@ -45,15 +72,19 @@ public class DammeService(
     {
         EnsurePositive(dambrugId, nameof(dambrugId));
         EnsurePositive(damId, nameof(damId));
-        var input = await ValidateAsync(request, cancellationToken);
-        var updated = await repository.UpdateAsync(dambrugId, damId, input, cancellationToken);
+        var (input, rettelse) = await ValidateAsync(request, cancellationToken);
+        var updated = await repository.UpdateAsync(dambrugId, damId, input, rettelse, cancellationToken);
         if (updated is null) return null;
 
         var tabeller = await LoadFoderTabellerAsync([updated], cancellationToken);
         return ToDto(updated, await LoadCurveAsync(cancellationToken), tabeller);
     }
 
-    private async Task<DamUpdate> ValidateAsync(UpdateDamRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Checks the pond's fields. The rettelse (today, with the note) is recorded by the repository
+    /// only if the fish count or biomass changes.
+    /// </summary>
+    private async Task<(DamUpdate Input, Rettelse Rettelse)> ValidateAsync(UpdateDamRequest request, CancellationToken cancellationToken)
     {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
@@ -85,12 +116,14 @@ public class DammeService(
             Error("foderId", "Fodertypen findes ikke.");
         }
 
+        var note = ValiderNote(request.Note, Error);
+
         if (errors.Count > 0)
         {
             throw new ValidationException(errors);
         }
 
-        return new DamUpdate(
+        var input = new DamUpdate(
             tank!,
             status!,
             request.FishAmount,
@@ -100,6 +133,7 @@ public class DammeService(
             request.FoderId,
             Clean(request.Feeder),
             Clean(request.Pipe));
+        return (input, new Rettelse(Idag(), note));
     }
 
     private static void EnsurePositive(int id, string name)
@@ -190,6 +224,344 @@ public class DammeService(
             forslag.PilleMm,
             forslag.FoderKg,
             forslag.TilvaekstKg,
-            forslag.Besked);
+            forslag.Besked,
+            dam.FiskeartId,
+            dam.Fiskeart);
+    }
+
+    public async Task<DamDto?> TilfoejFiskAsync(int dambrugId, int damId, TilfoejFiskRequest request, CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        EnsurePositive(damId, nameof(damId));
+
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors.TryAdd(field, [message]);
+
+        var type = request.Type is HaendelseType.Indkoeb or HaendelseType.Klaekning ? request.Type : null;
+        if (type is null) Error("type", "Vælg indkøb eller klækning.");
+
+        ValiderDato(request.Dato, Error);
+
+        Fiskeart? art = null;
+        if (request.FiskeartId is not { } fiskeartId) Error("fiskeartId", "Vælg en fiskeart.");
+        else if ((art = await fiskeartRepository.GetByIdAsync(fiskeartId, cancellationToken)) is null) Error("fiskeartId", "Fiskearten findes ikke.");
+
+        var note = ValiderNote(request.Note, Error);
+
+        var (antal, biomasse) = BeregnFisk(request, Error);
+
+        var dam = await repository.GetByIdAsync(dambrugId, damId, cancellationToken);
+        if (dam is null) return null;
+        if (art is not null && HarAndenArt(dam, art.Id))
+        {
+            Error("fiskeartId", $"Dammen har allerede {dam.Fiskeart}. En dam kan kun have én art ad gangen.");
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        var fisk = new FiskTilfoejelse(type!, request.Dato!.Value, art!.Id, antal, biomasse, note);
+        var updated = await repository.AddFishAsync(dambrugId, damId, fisk, cancellationToken);
+        if (updated is null)
+        {
+            // The pond was deleted, or got another species, after we looked at it.
+            var current = await repository.GetByIdAsync(dambrugId, damId, cancellationToken);
+            if (current is null) return null;
+            throw new ValidationException(new Dictionary<string, string[]>
+            {
+                ["fiskeartId"] = [$"Dammen har allerede {current.Fiskeart}. En dam kan kun have én art ad gangen."],
+            });
+        }
+
+        var tabeller = await LoadFoderTabellerAsync([updated], cancellationToken);
+        return ToDto(updated, await LoadCurveAsync(cancellationToken), tabeller);
+    }
+
+    public async Task<List<HaendelseDto>?> GetHistorikAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        EnsurePositive(damId, nameof(damId));
+        if (await repository.GetByIdAsync(dambrugId, damId, cancellationToken) is null) return null;
+
+        var rows = await haendelseRepository.GetForDamAsync(dambrugId, damId, cancellationToken);
+        return rows.Select(h => new HaendelseDto(
+            h.Id,
+            h.Type,
+            h.Dato,
+            h.Fiskeart,
+            h.AntalStk,
+            h.BiomasseKg,
+            h.GnsVaegtGr is { } gns ? Math.Round(gns, 2, MidpointRounding.AwayFromZero) : null,
+            h.Note,
+            h.Oprettet,
+            h.ModpartDamId,
+            h.ModpartTank,
+            h.FraAntalStk,
+            h.FraBiomasseKg)).ToList();
+    }
+
+    public async Task<DamDto?> FjernFiskAsync(int dambrugId, int damId, FjernFiskRequest request, CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        EnsurePositive(damId, nameof(damId));
+
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors.TryAdd(field, [message]);
+
+        var type = request.Type is HaendelseType.Doed or HaendelseType.Salg or HaendelseType.Fejlberegning ? request.Type : null;
+        if (type is null) Error("type", "Vælg død, salg eller fejlberegning.");
+        ValiderDato(request.Dato, Error);
+        var note = ValiderNote(request.Note, Error);
+
+        var dam = await repository.GetByIdAsync(dambrugId, damId, cancellationToken);
+        if (dam is null) return null;
+        var (antal, biomasse) = BeregnUdtag(dam, request.AntalStk, request.BiomasseKg, Error);
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        var updated = await repository.RemoveFishAsync(dambrugId, damId,
+            new FiskFjernelse(type!, request.Dato!.Value, antal, biomasse, note), cancellationToken);
+        if (updated is null)
+        {
+            // The pond was deleted, or lost fish, after we looked at it.
+            if (await repository.GetByIdAsync(dambrugId, damId, cancellationToken) is null) return null;
+            throw Aendret("antalStk");
+        }
+
+        var tabeller = await LoadFoderTabellerAsync([updated], cancellationToken);
+        return ToDto(updated, await LoadCurveAsync(cancellationToken), tabeller);
+    }
+
+    public async Task<FlytResultat?> FlytFiskAsync(int dambrugId, int fraDamId, FlytFiskRequest request, CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        EnsurePositive(fraDamId, nameof(fraDamId));
+
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors.TryAdd(field, [message]);
+
+        ValiderDato(request.Dato, Error);
+        var note = ValiderNote(request.Note, Error);
+
+        var fra = await repository.GetByIdAsync(dambrugId, fraDamId, cancellationToken);
+        if (fra is null) return null;
+
+        Dam? til = null;
+        if (request.TilDamId is not { } tilDamId || tilDamId <= 0) Error("tilDamId", "Vælg hvilken dam fiskene skal flyttes til.");
+        else if (tilDamId == fraDamId) Error("tilDamId", "Vælg en anden dam end den, fiskene er i.");
+        else if ((til = await repository.GetByIdAsync(dambrugId, tilDamId, cancellationToken)) is null) Error("tilDamId", "Måldammen findes ikke.");
+        else if (fra.FiskeartId is { } art && HarAndenArt(til, art))
+        {
+            Error("tilDamId", $"Dam {til.Tank} har {til.Fiskeart}, men fiskene er {fra.Fiskeart}. En dam kan kun have én art ad gangen.");
+        }
+
+        var (antal, biomasse) = BeregnUdtag(fra, request.AntalStk, request.BiomasseKg, Error);
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        var moved = await repository.MoveFishAsync(dambrugId, fraDamId, til!.Id,
+            new FiskFlytning(request.Dato!.Value, antal, biomasse, note), cancellationToken);
+        if (moved is not var (nyFra, nyTil))
+        {
+            // A pond was deleted or changed after we looked at it.
+            if (await repository.GetByIdAsync(dambrugId, fraDamId, cancellationToken) is null) return null;
+            throw Aendret("antalStk");
+        }
+
+        var tabeller = await LoadFoderTabellerAsync([nyFra, nyTil], cancellationToken);
+        var curve = await LoadCurveAsync(cancellationToken);
+        return new FlytResultat(ToDto(nyFra, curve, tabeller), ToDto(nyTil, curve, tabeller));
+    }
+
+    private static ValidationException Aendret(string field) => new(new Dictionary<string, string[]>
+    {
+        [field] = ["Dammen er blevet ændret imens. Luk vinduet, og prøv igen."],
+    });
+
+    private void ValiderDato(DateOnly? dato, Action<string, string> error)
+    {
+        if (dato is null) error("dato", "Dato skal udfyldes.");
+        else if (dato > Idag()) error("dato", "Datoen kan ikke ligge i fremtiden.");
+    }
+
+    private DateOnly Idag() => DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+
+    private static string? ValiderNote(string? value, Action<string, string> error)
+    {
+        var note = Clean(value);
+        if (note is { Length: > MaxNoteLength }) error("note", $"Noten må højst være {MaxNoteLength} tegn.");
+        return note;
+    }
+
+    /// <summary>
+    /// Works out how many fish and how many kg leave a pond, from a count, a weight or both.
+    /// With only one, the other comes from the pond's current average weight; taking every fish takes all the weight.
+    /// Reports problems through <paramref name="error"/> and returns zeros if the input is not usable.
+    /// </summary>
+    public static (int AntalStk, decimal BiomasseKg) BeregnUdtag(Dam dam, int? antalStk, decimal? biomasseKg, Action<string, string> error)
+    {
+        var fisk = dam.FishAmount ?? 0;
+        var vaegt = dam.BiomassKg ?? 0;
+        if (fisk <= 0)
+        {
+            error("antalStk", "Dammen er tom.");
+            return (0, 0);
+        }
+
+        if (antalStk is null && biomasseKg is null)
+        {
+            error("antalStk", "Angiv antal stk., kg eller begge.");
+            return (0, 0);
+        }
+
+        var ok = true;
+        if (antalStk is { } stk)
+        {
+            if (stk < 1) { error("antalStk", "Antal stk. skal være mindst 1."); ok = false; }
+            else if (stk > fisk) { error("antalStk", $"Dammen har kun {fisk} fisk."); ok = false; }
+        }
+
+        if (biomasseKg is { } kg)
+        {
+            if (kg <= 0) { error("biomasseKg", "Vægten skal være større end 0."); ok = false; }
+            else if (Decimals(kg) > 3) { error("biomasseKg", "Vægten må højst have 3 decimaler."); ok = false; }
+            else if (kg > vaegt) { error("biomasseKg", $"Dammen vejer kun {vaegt:0.###} kg."); ok = false; }
+        }
+
+        if (!ok) return (0, 0);
+
+        var gns = dam.AvgWeightGr ?? vaegt * 1000m / fisk;
+        int antal;
+        decimal biomasse;
+        if (antalStk is { } a && biomasseKg is { } b)
+        {
+            (antal, biomasse) = (a, b);
+        }
+        else if (antalStk is { } n)
+        {
+            antal = n;
+            biomasse = n == fisk ? vaegt : Math.Round(n * gns / 1000m, 3, MidpointRounding.AwayFromZero);
+            if (biomasse == 0)
+            {
+                error("antalStk", "Fiskene vejer tilsammen under 1 g. Det er for lidt til at registrere.");
+                return (0, 0);
+            }
+        }
+        else
+        {
+            biomasse = biomasseKg!.Value;
+            if (biomasse == vaegt)
+            {
+                antal = fisk;
+            }
+            else
+            {
+                var beregnet = Math.Round(biomasse * 1000m / gns, 0, MidpointRounding.AwayFromZero);
+                if (beregnet < 1)
+                {
+                    error("biomasseKg", "Det svarer til under 1 fisk. Tjek vægten.");
+                    return (0, 0);
+                }
+
+                if (beregnet >= fisk)
+                {
+                    error("biomasseKg", $"Det svarer til alle {fisk} fisk, men ikke hele vægten. Angiv også antal stk.");
+                    return (0, 0);
+                }
+
+                antal = (int)beregnet;
+            }
+        }
+
+        if (antal < fisk && biomasse >= vaegt)
+        {
+            error("biomasseKg", "Der skal være vægt tilbage, når der er fisk tilbage.");
+            return (0, 0);
+        }
+
+        return (antal, biomasse);
+    }
+
+    private static bool HarAndenArt(Dam dam, int fiskeartId) =>
+        dam.FishAmount > 0 && dam.FiskeartId is { } current && current != fiskeartId;
+
+    /// <summary>
+    /// Works out count and total kg from two of: count, average weight (g), total kg.
+    /// Reports problems through <paramref name="error"/> and returns zeros if the input is not usable.
+    /// </summary>
+    public static (int AntalStk, decimal BiomasseKg) BeregnFisk(TilfoejFiskRequest request, Action<string, string> error)
+    {
+        var givet = new[] { request.AntalStk is not null, request.GnsVaegtGr is not null, request.BiomasseKg is not null }.Count(g => g);
+        if (givet < 2)
+        {
+            error(request.GnsVaegtGr is null ? "gnsVaegtGr" : "antalStk",
+                "Angiv gennemsnitsvægt og enten antal stk. eller samlet vægt.");
+            return (0, 0);
+        }
+
+        if (givet == 3)
+        {
+            error("biomasseKg", "Angiv kun to af de tre tal. Programmet regner det tredje ud.");
+            return (0, 0);
+        }
+
+        var ok = true;
+        if (request.AntalStk is { } stk && stk < 1) { error("antalStk", "Antal stk. skal være mindst 1."); ok = false; }
+        if (request.GnsVaegtGr is { } g)
+        {
+            if (g <= 0) { error("gnsVaegtGr", "Gennemsnitsvægten skal være større end 0."); ok = false; }
+            else if (g > MaxWeightGr) { error("gnsVaegtGr", "Gennemsnitsvægten er for stor."); ok = false; }
+            else if (Decimals(g) > 2) { error("gnsVaegtGr", "Gennemsnitsvægten må højst have 2 decimaler."); ok = false; }
+        }
+
+        if (request.BiomasseKg is { } kg)
+        {
+            if (kg <= 0) { error("biomasseKg", "Samlet vægt skal være større end 0."); ok = false; }
+            else if (kg > MaxKg) { error("biomasseKg", "Samlet vægt er for stor."); ok = false; }
+            else if (Decimals(kg) > 3) { error("biomasseKg", "Samlet vægt må højst have 3 decimaler."); ok = false; }
+        }
+
+        if (!ok) return (0, 0);
+
+        if (request.AntalStk is { } antal && request.BiomasseKg is { } samlet)
+        {
+            return (antal, samlet);
+        }
+
+        var gns = request.GnsVaegtGr!.Value;
+        if (request.AntalStk is { } n)
+        {
+            var beregnetKg = Math.Round(n * gns / 1000m, 3, MidpointRounding.AwayFromZero);
+            if (beregnetKg == 0)
+            {
+                error("antalStk", "Fiskene vejer tilsammen under 1 g. Det er for lidt til at registrere.");
+                return (0, 0);
+            }
+
+            return (n, beregnetKg);
+        }
+
+        var beregnetAntal = Math.Round(request.BiomasseKg!.Value * 1000m / gns, 0, MidpointRounding.AwayFromZero);
+        if (beregnetAntal < 1)
+        {
+            error("biomasseKg", "Det giver under 1 fisk. Tjek vægtene.");
+            return (0, 0);
+        }
+
+        if (beregnetAntal > int.MaxValue)
+        {
+            error("biomasseKg", "Det giver for mange fisk. Tjek vægtene.");
+            return (0, 0);
+        }
+
+        return ((int)beregnetAntal, request.BiomasseKg.Value);
     }
 }

@@ -18,6 +18,7 @@ type Form = {
   foderId: string
   feeder: string
   pipe: string
+  note: string
 }
 
 type Errors = Partial<Record<keyof Form, string>>
@@ -29,7 +30,7 @@ const weight = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 1 })
 function toForm(dam: Dam | null): Form {
   if (dam === null) {
     return { tank: '', status: 'active', fishAmount: '0', biomassKg: '0',
-      tempC: '', feedFedKg: '0', foderId: '', feeder: '', pipe: '' }
+      tempC: '', feedFedKg: '0', foderId: '', feeder: '', pipe: '', note: '' }
   }
 
   return {
@@ -42,11 +43,19 @@ function toForm(dam: Dam | null): Form {
     foderId: num(dam.foderId),
     feeder: text(dam.feeder),
     pipe: text(dam.pipe),
+    note: '',
   }
 }
 
+/** True when the form changes the pond's fish count or biomass, which the server records as a rettelse. */
+function rettesFisk(dam: Dam | null, form: Form) {
+  const changed = (value: string, before: number | null) =>
+    value.trim() !== '' && Number(value) !== (before ?? 0)
+  return changed(form.fishAmount, dam?.fishAmount ?? null) || changed(form.biomassKg, dam?.biomassKg ?? null)
+}
+
 /** Checks that required numbers are filled in, then builds the request. The server checks the business rules. */
-function toRequest(form: Form): { request?: UpdateDam; errors: Errors } {
+function toRequest(form: Form, rettelse: boolean): { request?: UpdateDam; errors: Errors } {
   const errors: Errors = {}
   const required = (field: 'fishAmount' | 'biomassKg' | 'feedFedKg') => {
     if (form[field].trim() === '') {
@@ -66,6 +75,7 @@ function toRequest(form: Form): { request?: UpdateDam; errors: Errors } {
     foderId: form.foderId === '' ? null : Number(form.foderId),
     feeder: form.feeder,
     pipe: form.pipe,
+    note: rettelse ? form.note : null,
   }
 
   return Object.keys(errors).length > 0 ? { errors } : { request, errors }
@@ -87,11 +97,12 @@ export function EditDamDialog({ dam, foder, onSaved, onClose }: Props) {
 
   const fish = Number(form.fishAmount)
   const biomass = Number(form.biomassKg)
+  const rettelse = rettesFisk(dam, form)
   const avgWeight = fish > 0 && form.biomassKg.trim() !== '' ? weight.format((biomass * 1000) / fish) : '–'
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    const { request, errors: formErrors } = toRequest(form)
+    const { request, errors: formErrors } = toRequest(form, rettelse)
     setErrors(formErrors)
     setMessage(null)
     if (!request) return
@@ -153,10 +164,22 @@ export function EditDamDialog({ dam, foder, onSaved, onClose }: Props) {
           {field('pipe', 'Pipe', <input value={form.pipe} onChange={set('pipe')} />)}
         </div>
 
+        {rettelse && (
+          <div className="rettelse">
+            <p>
+              Ændringen af antal fisk eller biomasse gemmes som en <strong>rettelse</strong> i dammens historik.
+              Brug i stedet Tilføj, Fjern eller Flyt fisk ved indkøb, klækning, død, salg og flytning.
+            </p>
+            {field('note', 'Årsag til rettelse',
+              <input value={form.note} onChange={set('note')} maxLength={500}
+                placeholder="F.eks. optalt ved sortering" />)}
+          </div>
+        )}
+
         {message && <p role="alert">{message}</p>}
 
         <div className="actions">
-          <button type="button" onClick={() => dialog.current?.close()} disabled={saving}>Annuller</button>
+          <button type="button" className="danger" onClick={() => dialog.current?.close()} disabled={saving}>Annuller</button>
           <button type="submit" className={dam === null ? 'add' : 'primary'} disabled={saving}>{saving ? 'Gemmer…' : 'Gem'}</button>
         </div>
       </form>

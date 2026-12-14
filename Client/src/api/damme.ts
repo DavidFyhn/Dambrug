@@ -26,6 +26,9 @@ export type Dam = {
   forventetTilvaekstKg: number | null
   /** Why there is no suggestion, if there isn't one. */
   forslagBesked: string | null
+  /** The species in the pond. */
+  fiskeartId: number | null
+  fiskeart: string | null
 }
 
 export type UpdateDam = {
@@ -38,6 +41,8 @@ export type UpdateDam = {
   foderId: number | null
   feeder: string | null
   pipe: string | null
+  /** Reason for a correction. Saved in the history when fishAmount or biomassKg changes. */
+  note?: string | null
 }
 
 export type Foder = {
@@ -99,6 +104,133 @@ export async function fetchFoder(signal?: AbortSignal): Promise<Foder[]> {
   checkSession(response)
   if (!response.ok) {
     throw new Error(`Kunne ikke hente fodertyper (${response.status})`)
+  }
+  return response.json()
+}
+
+export type Fiskeart = { id: number; navn: string }
+
+export type HaendelseType = 'indkoeb' | 'klaekning'
+
+export type FjernType = 'doed' | 'salg' | 'fejlberegning'
+
+export const haendelseNavn: Record<string, string> = {
+  indkoeb: 'Indkøb',
+  klaekning: 'Klækning',
+  doed: 'Død',
+  salg: 'Salg',
+  fejlberegning: 'Fejlberegning',
+  flyt_ud: 'Flyttet ud',
+  flyt_ind: 'Flyttet ind',
+  rettelse: 'Rettelse',
+}
+
+/** Event types where fish leave the pond. */
+export const udTyper = new Set(['doed', 'salg', 'fejlberegning', 'flyt_ud'])
+
+/** Fish into a pond. Give two of antalStk, gnsVaegtGr and biomasseKg; the server works out the third. */
+export type TilfoejFisk = {
+  type: HaendelseType
+  dato: string
+  fiskeartId: number | null
+  antalStk: number | null
+  gnsVaegtGr: number | null
+  biomasseKg: number | null
+  note: string | null
+}
+
+export type Haendelse = {
+  id: number
+  type: string
+  dato: string
+  fiskeart: string | null
+  antalStk: number
+  biomasseKg: number
+  /** Null when a rettelse emptied the pond. */
+  gnsVaegtGr: number | null
+  note: string | null
+  oprettet: string
+  /** The other pond in a move. */
+  modpartDamId: number | null
+  modpartTank: string | null
+  /** For a rettelse: the numbers before. antalStk and biomasseKg are the numbers after. */
+  fraAntalStk: number | null
+  fraBiomasseKg: number | null
+}
+
+/** Fish out of a pond. Give antalStk, biomasseKg or both; with one, the other comes from the pond's average weight. */
+export type FjernFisk = {
+  type: FjernType
+  dato: string
+  antalStk: number | null
+  biomasseKg: number | null
+  note: string | null
+}
+
+/** Fish to another pond. Same amounts as FjernFisk. */
+export type FlytFisk = {
+  tilDamId: number | null
+  dato: string
+  antalStk: number | null
+  biomasseKg: number | null
+  note: string | null
+}
+
+export type FlytResultat = { fra: Dam; til: Dam }
+
+export async function fetchFiskearter(signal?: AbortSignal): Promise<Fiskeart[]> {
+  const response = await fetch('/api/fiskearter', { signal })
+  checkSession(response)
+  if (!response.ok) {
+    throw new Error(`Kunne ikke hente fiskearter (${response.status})`)
+  }
+  return response.json()
+}
+
+/** POSTs a fish action for a pond and returns the JSON answer. Field errors become a ValidationError. */
+async function postFisk<T>(damId: number, action: string, body: unknown, failure: string): Promise<T> {
+  const response = await fetch(`/api/damme/${damId}/${action}`, {
+    method: 'POST',
+    headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+  checkSession(response)
+  if (response.status === 400) {
+    const problem: { errors?: Record<string, string[]> } = await response.json().catch(() => ({}))
+    if (problem.errors) {
+      throw new ValidationError(problem.errors)
+    }
+  }
+  if (response.status === 404) {
+    throw new Error('Dammen findes ikke længere.')
+  }
+  if (!response.ok) {
+    throw new Error(`${failure} (${response.status})`)
+  }
+  return response.json()
+}
+
+export function tilfoejFisk(damId: number, fisk: TilfoejFisk): Promise<Dam> {
+  return postFisk(damId, 'fisk', fisk, 'Kunne ikke tilføje fiskene')
+}
+
+export function fjernFisk(damId: number, fisk: FjernFisk): Promise<Dam> {
+  return postFisk(damId, 'fjern', fisk, 'Kunne ikke fjerne fiskene')
+}
+
+export function flytFisk(damId: number, fisk: FlytFisk): Promise<FlytResultat> {
+  return postFisk(damId, 'flyt', fisk, 'Kunne ikke flytte fiskene')
+}
+
+export async function fetchHaendelser(damId: number, signal?: AbortSignal): Promise<Haendelse[]> {
+  const response = await fetch(`/api/damme/${damId}/haendelser`, { signal })
+  checkSession(response)
+  if (response.status === 404) {
+    throw new Error('Dammen findes ikke længere.')
+  }
+  if (!response.ok) {
+    throw new Error(`Kunne ikke hente historikken (${response.status})`)
   }
   return response.json()
 }

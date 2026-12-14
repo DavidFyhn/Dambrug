@@ -25,4 +25,6 @@ public record DamDto(
     decimal? AnbefaletPilleMm,
     decimal? FoderForslagKg,
     decimal? ForventetTilvaekstKg,
-    string? ForslagBesked);
+    string? ForslagBesked,
+    int? FiskeartId = null,
+    string? Fiskeart = null);

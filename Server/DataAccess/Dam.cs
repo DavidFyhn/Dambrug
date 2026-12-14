@@ -13,7 +13,9 @@ public record Dam(
     string? Fodertype,
     string? Feeder,
     string? Pipe,
-    DateTimeOffset? SidsteUpdateDato);
+    DateTimeOffset? SidsteUpdateDato,
+    int? FiskeartId = null,
+    string? Fiskeart = null);
 
 public record DamUpdate(
     string Tank,

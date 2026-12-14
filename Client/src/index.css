@@ -183,3 +183,86 @@ td.note {
   font-size: 13px;
   white-space: normal;
 }
+
+/* Button colours from the design document: Edit grey/yellow, Add green, Delete/Cancel red, Save blue. */
+button.edit {
+  border-color: #c9a227;
+  background: #fdf3d0;
+  color: #5c4a00;
+}
+
+button.edit:hover:not(:disabled) {
+  background: #f8e6a6;
+}
+
+button.danger {
+  border-color: #b42318;
+  background: #fff;
+  color: #b42318;
+}
+
+button.danger:hover:not(:disabled) {
+  background: #fdecea;
+}
+
+td.row-actions {
+  display: flex;
+  gap: 6px;
+}
+
+dialog.wide {
+  width: min(900px, calc(100vw - 32px));
+}
+
+fieldset.choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  border: none;
+  padding: 0;
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+fieldset.choice legend {
+  font-weight: 600;
+  margin-bottom: 6px;
+  padding: 0;
+  width: 100%;
+}
+
+.summary {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  background: #eef2f5;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+/* Shown in Rediger when the fish count or biomass changes. */
+.rettelse {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  background: #fff6d9;
+  border-left: 4px solid #e0b000;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.rettelse p {
+  margin: 0 0 10px;
+}
+
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #1d5c8c;
+  text-decoration: underline;
+  font-size: 14px;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+  color: #174a71;
+}

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Service;
 
@@ -8,6 +9,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<IDammeService, DammeService>();
         services.AddSingleton<IFoderService, FoderService>();
+        services.AddSingleton<IFiskeartService, FiskeartService>();
+        services.TryAddSingleton(TimeProvider.System);
         return services;
     }
 }

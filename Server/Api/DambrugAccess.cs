@@ -126,6 +126,72 @@ public static class DambrugAccess
             }
         }).AddEndpointFilter(RequireCsrfAsync);
 
+        ponds.MapPost("/{damId:int}/fisk", async (int damId, TilfoejFiskRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var updated = await damme.TilfoejFiskAsync(FarmId(context.User)!.Value, damId, request, cancellationToken);
+                return updated is null ? Results.NotFound() : Results.Ok(updated);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        ponds.MapPost("/{damId:int}/fjern", async (int damId, FjernFiskRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var updated = await damme.FjernFiskAsync(FarmId(context.User)!.Value, damId, request, cancellationToken);
+                return updated is null ? Results.NotFound() : Results.Ok(updated);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        ponds.MapPost("/{damId:int}/flyt", async (int damId, FlytFiskRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var moved = await damme.FlytFiskAsync(FarmId(context.User)!.Value, damId, request, cancellationToken);
+                return moved is null ? Results.NotFound() : Results.Ok(moved);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        ponds.MapGet("/{damId:int}/haendelser", async (int damId, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            var historik = await damme.GetHistorikAsync(FarmId(context.User)!.Value, damId, cancellationToken);
+            return historik is null ? Results.NotFound() : Results.Ok(historik);
+        });
+
+        app.MapGet("/api/fiskearter", async ([FromServices] IFiskeartService? arter, CancellationToken cancellationToken) =>
+            arter is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+                : Results.Ok(await arter.GetAllAsync(cancellationToken)))
+            .RequireAuthorization("DambrugAccount");
+
         app.MapGet("/api/foder", async ([FromServices] IFoderService? foder, CancellationToken cancellationToken) =>
             foder is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
                 : Results.Ok(await foder.GetAllAsync(cancellationToken)))
