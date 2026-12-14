@@ -7,6 +7,7 @@ public static class DataAccessServiceCollectionExtensions
     public static IServiceCollection AddDataAccess(this IServiceCollection services, string connectionString)
     {
         services.AddSingleton(_ => Postgres.CreateDataSource(connectionString));
+        services.AddSingleton<IDambrugAccounts, DambrugAccounts>();
         services.AddSingleton<IDammeRepository, DammeRepository>();
         services.AddSingleton<IFoderRepository, FoderRepository>();
         services.AddSingleton<IFcrRepository, FcrRepository>();

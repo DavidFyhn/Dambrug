@@ -1,36 +1,42 @@
 # Dambrug
 
-Dambrug is a fish farm management project for tracking ponds, fish counts, biomass, growth and feeding.
+We made Dambrug for our 5th semester exam at EASV. The idea is to give a fish farm one place to see how many fish are in each pond, how much they weigh and how much to feed them.
 
-## Project structure
+You can log in, add ponds and edit the ponds for your own farm. Dambrug uses the biomass, fish size, water temperature and feed type to suggest a daily feed amount. It also shows how much the fish are expected to grow.
 
-- `Client/` contains the React and TypeScript app built with Vite.
-- `Server/Api/` contains the ASP.NET Core Web API.
-- `Server/Service/` is the business logic layer. The API calls services, and services call DataAccess.
-- `Server/DataAccess/` is the PostgreSQL data access project. `Server/DataAccess/Migrations/` holds the SQL for schema changes, numbered in the order they were applied to the shared database.
-- `Server/Tests/` contains xUnit tests for the server.
+## Technology Stack
 
-## Local development
+- Server: C#, ASP.NET Core Web API (.NET 9) and PostgreSQL on Neon
+- Client: React, TypeScript and Vite
 
-Install the .NET 9 SDK or newer (10, 11, ... also work) and Node.js 22.12 or later. Open two terminals at the repository root.
+## Run the project locally
 
-Start the API on port 5211.
+You'll need the .NET 10 SDK (10.0.400 or a newer 10.0 release) and Node.js 22.12 or newer.
 
-```sh
+Copy `Server/Api/appsettings.Local.example.json` to `Server/Api/appsettings.Local.json` and set `ConnectionStrings:Dambrug` to your PostgreSQL connection string. The local file is ignored by Git. Use a database with the Dambrug tables already set up. SQL updates are in `Server/DataAccess/Migrations`.
+
+From the project folder, start the API:
+
+```powershell
 dotnet run --project Server/Api
 ```
 
-Start the client on port 5173.
+Open another terminal in the project folder and start the client:
 
-```sh
+```powershell
 cd Client
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173. Vite proxies `/api` to the API, and the client shows whether it can reach `/api/health`.
+Open [localhost:5173](http://localhost:5173) and log in with an existing farm account. The API runs on port 5211.
 
-When you need a PostgreSQL connection, copy `Server/Api/appsettings.Local.example.json` to `Server/Api/appsettings.Local.json` and put the connection string in it. That file is gitignored. You can also set `ConnectionStrings__Dambrug` in the API process environment. The API registers an Npgsql data source when that setting is present. The data access project is ready for persistence code. Add EF Core scaffolding after you have a database schema if you follow that part of the tutorial. The health endpoint checks the API process and runs without a database.
+To set a new password for an existing account, run this from the project folder and replace `EMAIL` with that account's email. This changes the password in the database you configured above.
 
-Run server tests with `dotnet test Server/Server.sln`. Build the client with `npm run build` from `Client/`.
+```powershell
+dotnet run --project Server/Api -- set-password EMAIL
+```
 
+## Tests
+
+Run `dotnet test Server/Server.sln` from the project folder. To check the client build, run `npm run build` from `Client`.

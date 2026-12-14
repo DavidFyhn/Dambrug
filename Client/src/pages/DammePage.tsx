@@ -22,16 +22,23 @@ function formatDate(value: string | null) {
   return value === null ? '–' : dateTime.format(new Date(value))
 }
 
-export function DammePage({ dambrugId }: { dambrugId: number }) {
+type Props = {
+  farmName: string
+  onSignOut: () => void
+  signingOut: boolean
+  sessionMessage: string
+}
+
+export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: Props) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [foder, setFoder] = useState<Foder[]>([])
-  const [editing, setEditing] = useState<Dam | null>(null)
+  const [editing, setEditing] = useState<Dam | null | undefined>(undefined)
 
   useEffect(() => {
     const request = new AbortController()
     setState({ kind: 'loading' })
 
-    Promise.all([fetchDamme(dambrugId, request.signal), fetchFoder(request.signal)])
+    Promise.all([fetchDamme(request.signal), fetchFoder(request.signal)])
       .then(([damme, foder]) => {
         setFoder(foder)
         setState({ kind: 'loaded', damme })
@@ -43,24 +50,38 @@ export function DammePage({ dambrugId }: { dambrugId: number }) {
       })
 
     return () => request.abort()
-  }, [dambrugId])
+  }, [])
 
   function saved(updated: Dam) {
-    setState((current) =>
-      current.kind === 'loaded'
-        ? { kind: 'loaded', damme: current.damme.map((dam) => (dam.id === updated.id ? updated : dam)) }
-        : current,
-    )
-    setEditing(null)
+    setState((current) => {
+      if (current.kind !== 'loaded') return current
+      const damme = current.damme.filter((dam) => dam.id !== updated.id)
+      damme.push(updated)
+      damme.sort((a, b) => (a.tank ?? '').localeCompare(b.tank ?? '', 'da') || a.id - b.id)
+      return { kind: 'loaded', damme }
+    })
+    setEditing(undefined)
   }
 
   return (
     <main>
-      <h1>Mine damme</h1>
+      <header className="farm-header">
+        <div><h1>Mine damme</h1><p>{farmName}</p></div>
+        <button type="button" onClick={onSignOut} disabled={signingOut}>
+          {signingOut ? 'Logger ud…' : 'Log ud'}
+        </button>
+      </header>
+      {sessionMessage && <p role="alert">{sessionMessage}</p>}
 
       {state.kind === 'loading' && <p role="status">Henter damme…</p>}
 
       {state.kind === 'error' && <p role="alert">{state.message}</p>}
+
+      {state.kind === 'loaded' && (
+        <div className="pond-actions">
+          <button type="button" className="add" onClick={() => setEditing(null)}>Tilføj dam</button>
+        </div>
+      )}
 
       {state.kind === 'loaded' && state.damme.length === 0 && <p>Du har ingen damme endnu.</p>}
 
@@ -123,14 +144,13 @@ export function DammePage({ dambrugId }: { dambrugId: number }) {
         </table>
       )}
 
-      {editing && (
+      {editing !== undefined && (
         <EditDamDialog
-          key={editing.id}
-          dambrugId={dambrugId}
+          key={editing?.id ?? 'new'}
           dam={editing}
           foder={foder}
           onSaved={saved}
-          onClose={() => setEditing(null)}
+          onClose={() => setEditing(undefined)}
         />
       )}
     </main>

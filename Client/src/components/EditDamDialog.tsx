@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { updateDam, ValidationError, type Dam, type Foder, type UpdateDam } from '../api/damme'
+import { createDam, updateDam, ValidationError, type Dam, type Foder, type UpdateDam } from '../api/damme'
 
 type Props = {
-  dambrugId: number
-  dam: Dam
+  dam: Dam | null
   foder: Foder[]
   onSaved: (dam: Dam) => void
   onClose: () => void
@@ -27,7 +26,12 @@ const text = (value: string | null) => value ?? ''
 const num = (value: number | null) => (value === null ? '' : String(value))
 const weight = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 1 })
 
-function toForm(dam: Dam): Form {
+function toForm(dam: Dam | null): Form {
+  if (dam === null) {
+    return { tank: '', status: 'active', fishAmount: '0', biomassKg: '0',
+      tempC: '', feedFedKg: '0', foderId: '', feeder: '', pipe: '' }
+  }
+
   return {
     tank: text(dam.tank),
     status: text(dam.status),
@@ -67,7 +71,7 @@ function toRequest(form: Form): { request?: UpdateDam; errors: Errors } {
   return Object.keys(errors).length > 0 ? { errors } : { request, errors }
 }
 
-export function EditDamDialog({ dambrugId, dam, foder, onSaved, onClose }: Props) {
+export function EditDamDialog({ dam, foder, onSaved, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [form, setForm] = useState<Form>(() => toForm(dam))
   const [errors, setErrors] = useState<Errors>({})
@@ -94,7 +98,7 @@ export function EditDamDialog({ dambrugId, dam, foder, onSaved, onClose }: Props
 
     setSaving(true)
     try {
-      onSaved(await updateDam(dambrugId, dam.id, request))
+      onSaved(await (dam === null ? createDam(request) : updateDam(dam.id, request)))
     } catch (error) {
       if (error instanceof ValidationError) {
         setErrors(Object.fromEntries(Object.entries(error.errors).map(([key, messages]) => [key, messages[0]])))
@@ -116,9 +120,11 @@ export function EditDamDialog({ dambrugId, dam, foder, onSaved, onClose }: Props
   )
 
   return (
-    <dialog ref={dialog} onClose={onClose} aria-labelledby="edit-dam-title">
+    <dialog ref={dialog} onClose={onClose} onCancel={(event) => {
+      if (saving) event.preventDefault()
+    }} aria-labelledby="dam-dialog-title">
       <form onSubmit={submit} noValidate>
-        <h2 id="edit-dam-title">Rediger dam {dam.tank}</h2>
+        <h2 id="dam-dialog-title">{dam === null ? 'Tilføj dam' : `Rediger dam ${dam.tank ?? dam.id}`}</h2>
 
         <div className="fields">
           {field('tank', 'Tank', <input value={form.tank} onChange={set('tank')} required />)}
@@ -151,7 +157,7 @@ export function EditDamDialog({ dambrugId, dam, foder, onSaved, onClose }: Props
 
         <div className="actions">
           <button type="button" onClick={() => dialog.current?.close()} disabled={saving}>Annuller</button>
-          <button type="submit" className="primary" disabled={saving}>{saving ? 'Gemmer…' : 'Gem'}</button>
+          <button type="submit" className={dam === null ? 'add' : 'primary'} disabled={saving}>{saving ? 'Gemmer…' : 'Gem'}</button>
         </div>
       </form>
     </dialog>

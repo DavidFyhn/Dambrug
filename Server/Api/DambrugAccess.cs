@@ -1,0 +1,196 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Threading.RateLimiting;
+using DataAccess;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Service;
+
+public static class DambrugAccess
+{
+    private const string Cookie = CookieAuthenticationDefaults.AuthenticationScheme;
+    private const string LoginLimit = "dambrug-login";
+
+    public static void AddDambrugAccess(this WebApplicationBuilder builder)
+    {
+        var securePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
+
+        builder.Services.AddAuthentication(Cookie).AddCookie(options =>
+        {
+            options.Cookie.Name = "Dambrug.Session";
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+            options.Cookie.SecurePolicy = securePolicy;
+            options.ExpireTimeSpan = TimeSpan.FromHours(8);
+            options.SlidingExpiration = false;
+            options.Events.OnRedirectToLogin = context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            };
+            options.Events.OnRedirectToAccessDenied = context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return Task.CompletedTask;
+            };
+        });
+
+        builder.Services.AddAuthorizationBuilder().AddPolicy("DambrugAccount", policy =>
+            policy.RequireAuthenticatedUser().RequireAssertion(context => FarmId(context.User) is not null));
+        builder.Services.AddAntiforgery(options =>
+        {
+            options.HeaderName = "X-CSRF-Token";
+            options.Cookie.Name = "Dambrug.Antiforgery";
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+            options.Cookie.SecurePolicy = securePolicy;
+        });
+        builder.Services.AddSingleton<DambrugPasswords>();
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy(LoginLimit, context =>
+                RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 10,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    }));
+        });
+    }
+
+    public static void MapDambrugAccess(this WebApplication app)
+    {
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseRateLimiter();
+
+        var auth = app.MapGroup("/api/auth");
+        auth.MapGet("/csrf", (HttpContext context, IAntiforgery antiforgery) =>
+            Results.Ok(new { token = antiforgery.GetAndStoreTokens(context).RequestToken }));
+        auth.MapPost("/login", LoginAsync)
+            .AddEndpointFilter(RequireCsrfAsync)
+            .WithMetadata(new RequestSizeLimitAttribute(4096))
+            .RequireRateLimiting(LoginLimit);
+        auth.MapGet("/session", (HttpContext context) => Results.Ok(new { name = context.User.Identity!.Name }))
+            .RequireAuthorization("DambrugAccount");
+        auth.MapPost("/logout", async (HttpContext context) =>
+        {
+            await context.SignOutAsync(Cookie);
+            return Results.NoContent();
+        }).AddEndpointFilter(RequireCsrfAsync).RequireAuthorization("DambrugAccount");
+
+        var ponds = app.MapGroup("/api/damme").RequireAuthorization("DambrugAccount");
+        ponds.MapGet("", async (HttpContext context, [FromServices] IDammeService? damme,
+            CancellationToken cancellationToken) =>
+        {
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return Results.Ok(await damme.GetForDambrugAsync(FarmId(context.User)!.Value, cancellationToken));
+        });
+        ponds.MapPost("", async (UpdateDamRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var created = await damme.CreateAsync(FarmId(context.User)!.Value, request, cancellationToken);
+                return Results.Created((string?)null, created);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        ponds.MapPut("/{damId:int}", async (int damId, UpdateDamRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var updated = await damme.UpdateAsync(FarmId(context.User)!.Value, damId, request, cancellationToken);
+                return updated is null ? Results.NotFound() : Results.Ok(updated);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        app.MapGet("/api/foder", async ([FromServices] IFoderService? foder, CancellationToken cancellationToken) =>
+            foder is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+                : Results.Ok(await foder.GetAllAsync(cancellationToken)))
+            .RequireAuthorization("DambrugAccount");
+    }
+
+    private static async Task<IResult> LoginAsync(LoginRequest request, HttpContext context,
+        [FromServices] IDambrugAccounts? accounts, DambrugPasswords passwords, CancellationToken cancellationToken)
+    {
+        var email = request.Email?.Trim();
+        if (email is not { Length: > 0 and <= 254 } || request.Password is not { Length: > 0 and <= 256 } password)
+            return Results.BadRequest();
+        if (accounts is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var account = await accounts.FindByEmailAsync(email, cancellationToken);
+        if (!passwords.Verify(account, password) || account is null) return Results.Unauthorized();
+
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, account.Id.ToString(CultureInfo.InvariantCulture)),
+            new Claim(ClaimTypes.Name, account.Name)
+        ], Cookie);
+        await context.SignInAsync(Cookie, new ClaimsPrincipal(identity));
+        return Results.Ok(new { name = account.Name });
+    }
+
+    private static int? FarmId(ClaimsPrincipal user) =>
+        int.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
+
+    private static async ValueTask<object?> RequireCsrfAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var antiforgery = context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>();
+        if (!await antiforgery.IsRequestValidAsync(context.HttpContext))
+            return Results.BadRequest(new { error = "Missing or invalid request token." });
+
+        return await next(context);
+    }
+
+    public sealed record LoginRequest(string? Email, string? Password);
+}
+
+public sealed class DambrugPasswords
+{
+    private readonly PasswordHasher<object> hasher = new();
+    private readonly object user = new();
+    private readonly string dummyHash;
+
+    public DambrugPasswords() => dummyHash = hasher.HashPassword(user, Guid.NewGuid().ToString());
+
+    public string Hash(string password) => hasher.HashPassword(user, password);
+
+    public bool Verify(DambrugAccount? account, string password)
+    {
+        if (account is not null)
+        {
+            try
+            {
+                // A placeholder or a legacy format requires an explicit password reset.
+                if (account.PasswordHash.StartsWith("AQAAAA", StringComparison.Ordinal))
+                    return hasher.VerifyHashedPassword(user, account.PasswordHash, password) != PasswordVerificationResult.Failed;
+            }
+            catch (FormatException) { }
+        }
+
+        _ = hasher.VerifyHashedPassword(user, dummyHash, password);
+        return false;
+    }
+}

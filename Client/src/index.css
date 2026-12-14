@@ -1,3 +1,26 @@
+.login {
+  max-width: 360px;
+  margin-top: 40px;
+}
+
+.login form {
+  display: grid;
+  gap: 16px;
+}
+
+.farm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.farm-header h1,
+.farm-header p {
+  margin: 0;
+}
+
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
@@ -70,6 +93,20 @@ button.primary {
 
 button.primary:hover:not(:disabled) {
   background: #174a71;
+}
+
+.pond-actions {
+  margin-bottom: 12px;
+}
+
+button.add {
+  border-color: #20734a;
+  background: #20734a;
+  color: #fff;
+}
+
+button.add:hover:not(:disabled) {
+  background: #175637;
 }
 
 dialog {

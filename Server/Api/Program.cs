@@ -3,9 +3,17 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc;
 using Service;
 
-var builder = WebApplication.CreateBuilder(args);
+var setPassword = args.Length > 0 && args[0] == "set-password";
+if (setPassword && (args.Length != 2 || string.IsNullOrWhiteSpace(args[1])))
+{
+    Console.Error.WriteLine("Usage: dotnet run --project Server/Api -- set-password EMAIL");
+    return 1;
+}
+
+var builder = WebApplication.CreateBuilder(setPassword ? [] : args);
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
 builder.Services.AddHealthChecks();
+builder.AddDambrugAccess();
 
 var connectionString = builder.Configuration.GetConnectionString("Dambrug");
 if (!string.IsNullOrWhiteSpace(connectionString))
@@ -14,53 +22,28 @@ if (!string.IsNullOrWhiteSpace(connectionString))
     builder.Services.AddServices();
 }
 
-var app = builder.Build();
+await using var app = builder.Build();
+if (setPassword) return await SetDambrugPassword.RunAsync(app.Services, args[1]);
+
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api"))
+        context.Response.Headers.CacheControl = "no-store";
+    await next();
+});
+
+app.MapDambrugAccess();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapGet("/api/db-check", async (Npgsql.NpgsqlDataSource database) =>
+    app.MapGet("/api/db-check", async ([FromServices] Npgsql.NpgsqlDataSource? database) =>
     {
+        if (database is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         await using var command = database.CreateCommand("SELECT 1");
         await command.ExecuteScalarAsync();
         return Results.Ok(new { status = "Database connected" });
     });
 }
-
-// TODO: when login exists, take the dambrug id from the logged-in user instead of the URL.
-app.MapGet("/api/dambrug/{dambrugId:int}/damme",
-    async (int dambrugId, [FromServices] IDammeService damme, CancellationToken cancellationToken) =>
-    {
-        if (dambrugId <= 0)
-        {
-            return Results.BadRequest(new { error = "Dambrug id must be positive." });
-        }
-
-        return Results.Ok(await damme.GetForDambrugAsync(dambrugId, cancellationToken));
-    });
-
-// TODO: when login exists, check that the logged-in user owns this dambrug.
-app.MapPut("/api/dambrug/{dambrugId:int}/damme/{damId:int}",
-    async (int dambrugId, int damId, UpdateDamRequest request, [FromServices] IDammeService damme, CancellationToken cancellationToken) =>
-    {
-        if (dambrugId <= 0 || damId <= 0)
-        {
-            return Results.BadRequest(new { error = "Ids must be positive." });
-        }
-
-        try
-        {
-            var updated = await damme.UpdateAsync(dambrugId, damId, request, cancellationToken);
-            return updated is null ? Results.NotFound() : Results.Ok(updated);
-        }
-        catch (ValidationException exception)
-        {
-            return Results.ValidationProblem(exception.Errors);
-        }
-    });
-
-app.MapGet("/api/foder",
-    async ([FromServices] IFoderService foder, CancellationToken cancellationToken) =>
-        Results.Ok(await foder.GetAllAsync(cancellationToken)));
 
 app.MapHealthChecks("/api/health", new HealthCheckOptions
 {
@@ -68,4 +51,5 @@ app.MapHealthChecks("/api/health", new HealthCheckOptions
         context.Response.WriteAsJsonAsync(new { status = HealthResponse.Status(report.Status) })
 });
 
-app.Run();
+await app.RunAsync();
+return 0;

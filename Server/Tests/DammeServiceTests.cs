@@ -11,11 +11,20 @@ public class DammeServiceTests
     {
         public int? RequestedDambrugId { get; private set; }
         public DamUpdate? LastUpdate { get; private set; }
+        public (int FarmId, DamUpdate Input)? LastCreate { get; private set; }
 
         public Task<List<Dam>> GetByDambrugAsync(int dambrugId, CancellationToken cancellationToken = default)
         {
             RequestedDambrugId = dambrugId;
             return Task.FromResult(damme);
+        }
+
+        public Task<Dam> CreateAsync(int dambrugId, DamUpdate update, CancellationToken cancellationToken = default)
+        {
+            LastCreate = (dambrugId, update);
+            decimal? weight = update.FishAmount > 0 ? update.BiomassKg * 1000 / update.FishAmount : null;
+            return Task.FromResult(new Dam(8, update.Tank, update.Status, update.FishAmount, weight,
+                update.BiomassKg, update.TempC, update.FeedFedKg, update.FoderId, null, update.Feeder, update.Pipe, Updated));
         }
 
         public Task<Dam?> UpdateAsync(int dambrugId, int damId, DamUpdate update, CancellationToken cancellationToken = default)
@@ -145,6 +154,44 @@ public class DammeServiceTests
         var service = CreateService(new FakeDammeRepository([]));
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetForDambrugAsync(dambrugId));
+    }
+
+    [Fact]
+    public async Task CreateSavesToTheSelectedFarmAndReturnsTheFeedingSuggestion()
+    {
+        var repository = new FakeDammeRepository([]);
+        var request = new UpdateDamRequest("  T8 ", "active", 1000, 55m, 11m, 0m, 1, null, null);
+
+        var result = await CreateService(repository).CreateAsync(3, request);
+
+        Assert.Equal((3, new DamUpdate("T8", "active", 1000, 55m, 11m, 0m, 1, null, null)), repository.LastCreate!.Value);
+        Assert.Equal(8, result.Id);
+        Assert.Equal(0.68m, result.FoderForslagKg);
+    }
+
+    [Fact]
+    public async Task CreateAllowsAnEmptyPondWithoutFeedTypeOrTemperature()
+    {
+        var repository = new FakeDammeRepository([]);
+        var request = new UpdateDamRequest("T8", "active", 0, 0m, null, 0m, null, null, null);
+
+        var result = await CreateService(repository).CreateAsync(3, request);
+
+        Assert.Equal("T8", result.Tank);
+        Assert.Equal(0, result.FishAmount);
+        Assert.Null(result.FoderForslagKg);
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidRequests))]
+    public async Task CreateRejectsInvalidInput(UpdateDamRequest request, string field)
+    {
+        var repository = new FakeDammeRepository([]);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => CreateService(repository).CreateAsync(3, request));
+
+        Assert.Contains(field, error.Errors.Keys);
+        Assert.Null(repository.LastCreate);
     }
 
     [Fact]

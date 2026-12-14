@@ -6,6 +6,8 @@ public interface IDammeService
 {
     Task<List<DamDto>> GetForDambrugAsync(int dambrugId, CancellationToken cancellationToken = default);
 
+    Task<DamDto> CreateAsync(int dambrugId, UpdateDamRequest request, CancellationToken cancellationToken = default);
+
     /// <summary>Returns null if the pond does not exist or belongs to another dambrug.</summary>
     Task<DamDto?> UpdateAsync(int dambrugId, int damId, UpdateDamRequest request, CancellationToken cancellationToken = default);
 }
@@ -29,11 +31,30 @@ public class DammeService(
         return damme.Select(dam => ToDto(dam, curve, tabeller)).ToList();
     }
 
+    public async Task<DamDto> CreateAsync(int dambrugId, UpdateDamRequest request, CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        var input = await ValidateAsync(request, cancellationToken);
+        var curve = await LoadCurveAsync(cancellationToken);
+        var tables = await LoadFoderTabellerAsync(input.FoderId is { } id ? [id] : [], cancellationToken);
+        var created = await repository.CreateAsync(dambrugId, input, cancellationToken);
+        return ToDto(created, curve, tables);
+    }
+
     public async Task<DamDto?> UpdateAsync(int dambrugId, int damId, UpdateDamRequest request, CancellationToken cancellationToken = default)
     {
         EnsurePositive(dambrugId, nameof(dambrugId));
         EnsurePositive(damId, nameof(damId));
+        var input = await ValidateAsync(request, cancellationToken);
+        var updated = await repository.UpdateAsync(dambrugId, damId, input, cancellationToken);
+        if (updated is null) return null;
 
+        var tabeller = await LoadFoderTabellerAsync([updated], cancellationToken);
+        return ToDto(updated, await LoadCurveAsync(cancellationToken), tabeller);
+    }
+
+    private async Task<DamUpdate> ValidateAsync(UpdateDamRequest request, CancellationToken cancellationToken)
+    {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
 
@@ -55,7 +76,7 @@ public class DammeService(
 
         if (request.TempC is { } temp)
         {
-            if (Math.Abs(temp) > MaxAbsTempC) Error("tempC", "Temperaturen er uden for det tilladte område.");
+            if (temp is > MaxAbsTempC or < -MaxAbsTempC) Error("tempC", "Temperaturen er uden for det tilladte område.");
             else if (Decimals(temp) > 2) Error("tempC", "Temperaturen må højst have 2 decimaler.");
         }
 
@@ -69,7 +90,7 @@ public class DammeService(
             throw new ValidationException(errors);
         }
 
-        var updated = await repository.UpdateAsync(dambrugId, damId, new DamUpdate(
+        return new DamUpdate(
             tank!,
             status!,
             request.FishAmount,
@@ -78,15 +99,7 @@ public class DammeService(
             request.FeedFedKg,
             request.FoderId,
             Clean(request.Feeder),
-            Clean(request.Pipe)), cancellationToken);
-
-        if (updated is null)
-        {
-            return null;
-        }
-
-        var tabeller = await LoadFoderTabellerAsync([updated], cancellationToken);
-        return ToDto(updated, await LoadCurveAsync(cancellationToken), tabeller);
+            Clean(request.Pipe));
     }
 
     private static void EnsurePositive(int id, string name)
@@ -111,9 +124,13 @@ public class DammeService(
     }
 
     /// <summary>Loads the feeding tables for the feed types the ponds use, keyed by foder id.</summary>
-    private async Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(IEnumerable<Dam> damme, CancellationToken cancellationToken)
+    private Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(IEnumerable<Dam> damme, CancellationToken cancellationToken) =>
+        LoadFoderTabellerAsync(damme.Where(d => d.FoderId is not null).Select(d => d.FoderId!.Value).Distinct().ToArray(), cancellationToken);
+
+    private async Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(int[] foderIds, CancellationToken cancellationToken)
     {
-        var foderIds = damme.Where(d => d.FoderId is not null).Select(d => d.FoderId!.Value).Distinct().ToArray();
+        if (foderIds.Length == 0) return new();
+
         var rows = await anbefalingRepository.GetForFoderAsync(foderIds, cancellationToken);
         return foderIds.ToDictionary(id => id, id => new FoderTabel(rows.Where(r => r.FoderId == id)));
     }

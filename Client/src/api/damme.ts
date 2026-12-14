@@ -1,3 +1,5 @@
+import { checkSession, csrfHeaders } from './auth'
+
 export type Dam = {
   id: number
   tank: string | null
@@ -52,28 +54,38 @@ export class ValidationError extends Error {
   }
 }
 
-export async function fetchDamme(dambrugId: number, signal?: AbortSignal): Promise<Dam[]> {
-  const response = await fetch(`/api/dambrug/${dambrugId}/damme`, { signal })
+export async function fetchDamme(signal?: AbortSignal): Promise<Dam[]> {
+  const response = await fetch('/api/damme', { signal })
+  checkSession(response)
   if (!response.ok) {
     throw new Error(`Kunne ikke hente damme (${response.status})`)
   }
   return response.json()
 }
 
-export async function updateDam(dambrugId: number, damId: number, dam: UpdateDam): Promise<Dam> {
-  const response = await fetch(`/api/dambrug/${dambrugId}/damme/${damId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+export function createDam(dam: UpdateDam): Promise<Dam> {
+  return saveDam('/api/damme', 'POST', dam)
+}
+
+export function updateDam(damId: number, dam: UpdateDam): Promise<Dam> {
+  return saveDam(`/api/damme/${damId}`, 'PUT', dam)
+}
+
+async function saveDam(url: string, method: 'POST' | 'PUT', dam: UpdateDam): Promise<Dam> {
+  const response = await fetch(url, {
+    method,
+    headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(dam),
   })
 
+  checkSession(response)
   if (response.status === 400) {
     const problem: { errors?: Record<string, string[]> } = await response.json().catch(() => ({}))
     if (problem.errors) {
       throw new ValidationError(problem.errors)
     }
   }
-  if (response.status === 404) {
+  if (method === 'PUT' && response.status === 404) {
     throw new Error('Dammen findes ikke længere.')
   }
   if (!response.ok) {
@@ -84,6 +96,7 @@ export async function updateDam(dambrugId: number, damId: number, dam: UpdateDam
 
 export async function fetchFoder(signal?: AbortSignal): Promise<Foder[]> {
   const response = await fetch('/api/foder', { signal })
+  checkSession(response)
   if (!response.ok) {
     throw new Error(`Kunne ikke hente fodertyper (${response.status})`)
   }
