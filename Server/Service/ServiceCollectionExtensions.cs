@@ -10,6 +10,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDammeService, DammeService>();
         services.AddSingleton<IFoderService, FoderService>();
         services.AddSingleton<IFiskeartService, FiskeartService>();
+        services.AddSingleton<IFodringsarkService, FodringsarkService>();
         services.TryAddSingleton(TimeProvider.System);
         return services;
     }

@@ -228,6 +228,31 @@ public static class DambrugAccess
             foder is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
                 : Results.Ok(await foder.GetAllAsync(cancellationToken)))
             .RequireAuthorization("DambrugAccount");
+
+        var fodringsark = app.MapGroup("/api/fodringsark").RequireAuthorization("DambrugAccount");
+        fodringsark.MapGet("", async (HttpContext context, [FromServices] IFodringsarkService? ark,
+            CancellationToken cancellationToken) =>
+        {
+            if (ark is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            var sheet = await ark.GetAsync(FarmId(context.User)!.Value, cancellationToken);
+            return sheet is null ? Results.NotFound() : Results.Ok(sheet);
+        });
+        fodringsark.MapPut("/dage", async (FodringsarkDageRequest request, HttpContext context,
+            [FromServices] IFodringsarkService? ark, CancellationToken cancellationToken) =>
+        {
+            if (ark is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                return await ark.SetDageAsync(FarmId(context.User)!.Value, request, cancellationToken)
+                    ? Results.NoContent()
+                    : Results.NotFound();
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest request, HttpContext context,

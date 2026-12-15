@@ -204,24 +204,14 @@ public class DammeService(
     private static int Decimals(decimal value) =>
         (decimal.GetBits(value / 1.000000000000000000000000000000000m)[3] >> 16) & 0xFF;
 
-    /// <summary>Loads the Best Practice FCR curve, or null if the curve table is empty.</summary>
-    private async Task<FcrCurve?> LoadCurveAsync(CancellationToken cancellationToken)
-    {
-        var points = await fcrRepository.GetCurveAsync(cancellationToken);
-        return points.Count == 0 ? null : new FcrCurve(points.Select(p => (p.VaegtGr, p.FcrBestPractice)));
-    }
+    private Task<FcrCurve?> LoadCurveAsync(CancellationToken cancellationToken) =>
+        FoderGrundlag.LoadCurveAsync(fcrRepository, cancellationToken);
 
-    /// <summary>Loads the feeding tables for the feed types the ponds use, keyed by foder id.</summary>
     private Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(IEnumerable<Dam> damme, CancellationToken cancellationToken) =>
-        LoadFoderTabellerAsync(damme.Where(d => d.FoderId is not null).Select(d => d.FoderId!.Value).Distinct().ToArray(), cancellationToken);
+        FoderGrundlag.LoadTabellerAsync(anbefalingRepository, damme, cancellationToken);
 
-    private async Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(int[] foderIds, CancellationToken cancellationToken)
-    {
-        if (foderIds.Length == 0) return new();
-
-        var rows = await anbefalingRepository.GetForFoderAsync(foderIds, cancellationToken);
-        return foderIds.ToDictionary(id => id, id => new FoderTabel(rows.Where(r => r.FoderId == id)));
-    }
+    private Task<Dictionary<int, FoderTabel>> LoadFoderTabellerAsync(int[] foderIds, CancellationToken cancellationToken) =>
+        FoderGrundlag.LoadTabellerAsync(anbefalingRepository, foderIds, cancellationToken);
 
     /// <summary>
     /// Suggested feed per day at 100 % growth: biomass x recommended % from the feed's table at the pond's
