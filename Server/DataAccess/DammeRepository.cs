@@ -102,6 +102,22 @@ public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
         return updated;
     }
 
+    public async Task<int> SetFoderOgTempAsync(int dambrugId, IReadOnlyCollection<int> damIds, decimal? tempC, int? foderId,
+        CancellationToken cancellationToken = default)
+    {
+        // sidste_update_dato is set by a trigger.
+        await using var command = database.CreateCommand("""
+            UPDATE damme
+            SET temp_c = COALESCE($3, temp_c), foder_id = COALESCE($4, foder_id)
+            WHERE dambrug_id = $1 AND id = ANY($2)
+            """);
+        command.Parameters.AddWithValue(dambrugId);
+        command.Parameters.AddWithValue(damIds.ToArray());
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Numeric, Value = (object?)tempC ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)foderId ?? DBNull.Value });
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task<Dam?> GetByIdAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
     {
         await using var command = database.CreateCommand($"{SelectDam} WHERE d.id = $1 AND d.dambrug_id = $2");
@@ -284,6 +300,64 @@ public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
         command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)note ?? DBNull.Value });
         command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)modpartDamId ?? DBNull.Value });
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<VejningResultat?> WeighAsync(int dambrugId, int damId, Proevevejning vejning, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        // Lock the row so the "before" numbers are the ones this weighing replaces.
+        int foerAntal;
+        decimal foerKg;
+        await using (var select = new NpgsqlCommand("""
+            SELECT COALESCE(fish_amount, 0), COALESCE(biomass_kg, 0)
+            FROM damme
+            WHERE id = $1 AND dambrug_id = $2
+            FOR UPDATE
+            """, connection, transaction))
+        {
+            select.Parameters.AddWithValue(damId);
+            select.Parameters.AddWithValue(dambrugId);
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            foerAntal = reader.GetInt32(0);
+            foerKg = reader.GetDecimal(1);
+        }
+
+        // round() on numeric rounds halves away from zero, like the service.
+        await using (var update = new NpgsqlCommand("""
+            UPDATE damme
+            SET biomass_kg = round(fish_amount * $2 / $3, 3)
+            WHERE id = $1 AND fish_amount >= $3 AND round(fish_amount * $2 / $3, 3) > 0
+            """, connection, transaction))
+        {
+            update.Parameters.AddWithValue(damId);
+            update.Parameters.AddWithValue(vejning.BiomasseKg);
+            update.Parameters.AddWithValue(vejning.AntalStk);
+            if (await update.ExecuteNonQueryAsync(cancellationToken) == 0) return null;
+        }
+
+        await using (var insert = new NpgsqlCommand("""
+            INSERT INTO haendelse (dam_id, type, dato, fiskeart_id, antal_stk, biomasse_kg,
+                                   fra_antal_stk, fra_biomasse_kg, note)
+            VALUES ($1, $2, $3, (SELECT fiskeart_id FROM damme WHERE id = $1), $4, $5, $6, $7, $8)
+            """, connection, transaction))
+        {
+            insert.Parameters.AddWithValue(damId);
+            insert.Parameters.AddWithValue(HaendelseType.Proevevejning);
+            insert.Parameters.AddWithValue(vejning.Dato);
+            insert.Parameters.AddWithValue(vejning.AntalStk);
+            insert.Parameters.AddWithValue(vejning.BiomasseKg);
+            insert.Parameters.AddWithValue(foerAntal);
+            insert.Parameters.AddWithValue(foerKg);
+            insert.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)vejning.Note ?? DBNull.Value });
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var dam = await SelectDamAsync(connection, transaction, damId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new VejningResultat(dam, foerAntal, foerKg);
     }
 
     /// <summary>Records a rettelse if the fish count or biomass is different from before. Does nothing otherwise.</summary>

@@ -82,6 +82,38 @@ public class DammeServiceTests
             return Task.FromResult(existing is null ? null : TagUd(existing, fisk.AntalStk, fisk.BiomasseKg));
         }
 
+        public (List<int> DamIds, decimal? TempC, int? FoderId)? LastFoderOgTemp { get; private set; }
+
+        public Task<int> SetFoderOgTempAsync(int dambrugId, IReadOnlyCollection<int> damIds, decimal? tempC, int? foderId,
+            CancellationToken cancellationToken = default)
+        {
+            LastFoderOgTemp = (damIds.ToList(), tempC, foderId);
+            var updated = 0;
+            for (var i = 0; i < damme.Count; i++)
+            {
+                if (!damIds.Contains(damme[i].Id)) continue;
+                damme[i] = damme[i] with { TempC = tempC ?? damme[i].TempC, FoderId = foderId ?? damme[i].FoderId };
+                updated++;
+            }
+            return Task.FromResult(updated);
+        }
+
+        public Proevevejning? LastVejning { get; private set; }
+
+        /// <summary>Like the SQL: biomass = fish count × sample kg / sample count, rounded to 3 decimals.</summary>
+        public Task<VejningResultat?> WeighAsync(int dambrugId, int damId, Proevevejning vejning, CancellationToken cancellationToken = default)
+        {
+            LastVejning = vejning;
+            var existing = damme.SingleOrDefault(d => d.Id == damId);
+            var fisk = existing?.FishAmount ?? 0;
+            if (existing is null || fisk < vejning.AntalStk) return Task.FromResult<VejningResultat?>(null);
+
+            var kg = Math.Round(fisk * vejning.BiomasseKg / vejning.AntalStk, 3, MidpointRounding.AwayFromZero);
+            if (kg == 0) return Task.FromResult<VejningResultat?>(null);
+            return Task.FromResult<VejningResultat?>(new VejningResultat(
+                existing with { BiomassKg = kg, AvgWeightGr = kg * 1000 / fisk }, fisk, existing.BiomassKg ?? 0));
+        }
+
         public Task<(Dam Fra, Dam Til)?> MoveFishAsync(int dambrugId, int fraDamId, int tilDamId, FiskFlytning fisk,
             CancellationToken cancellationToken = default)
         {
@@ -674,5 +706,171 @@ public class DammeServiceTests
     public async Task FlytFiskReturnsNullForUnknownSourcePond()
     {
         Assert.Null(await CreateService(new FakeDammeRepository([TomDam()])).FlytFiskAsync(3, 99, Flyt(8)));
+    }
+
+    // ---- Prøvevejning ----
+    // SampleDam: 1000 fish, 55 kg, so 55 g on average.
+
+    private static ProevevejningRequest Vejning(int? antal, decimal? kg, DateOnly? dato = null) =>
+        new(dato ?? Today, antal, kg, "  Prøve fra net  ");
+
+    private static Haendelse TidligereVejning(DateOnly dato, decimal gns) =>
+        new(9, 7, HaendelseType.Proevevejning, dato, 1, "Regnbueørred", 10, gns / 100, gns, null,
+            new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero), FraAntalStk: 1000, FraBiomasseKg: 50m);
+
+    [Fact]
+    public async Task ProevevejningSetsBiomassFromSampleAndReportsDeviation()
+    {
+        var repository = new FakeDammeRepository([SampleDam()]);
+
+        var result = await CreateService(repository).ProevevejningAsync(3, 7, Vejning(20, 1.2m));
+
+        Assert.NotNull(result);
+        Assert.Equal(new Proevevejning(Today, 20, 1.2m, "Prøve fra net"), repository.LastVejning);
+        Assert.Equal(60m, result.MaaltGnsVaegtGr);
+        Assert.Equal(55m, result.BeregnetGnsVaegtGr);
+        Assert.Equal(9.1m, result.AfvigelsePct);       // (60 − 55) / 55 = 9.09 %
+        Assert.Equal(55m, result.FoerBiomasseKg);
+        Assert.Equal(60m, result.EfterBiomasseKg);     // 1000 fish × 60 g
+        Assert.Equal(60m, result.Dam.BiomassKg);
+        Assert.Null(result.Dage);
+        Assert.Equal("Fiskene er 9,1 % tungere end beregnet. Biomassen er rettet fra 55 til 60 kg.", result.Besked);
+    }
+
+    [Fact]
+    public async Task ProevevejningCloseToRecordedSaysItMatches()
+    {
+        var result = await CreateService(new FakeDammeRepository([SampleDam()])).ProevevejningAsync(3, 7, Vejning(20, 1.09m));
+
+        Assert.Equal(-0.9m, result!.AfvigelsePct);     // 54.5 g against 55 g
+        Assert.Equal("Vejningen passer med det beregnede (-0,9 %).", result.Besked);
+    }
+
+    [Fact]
+    public async Task ProevevejningWarnsAboutLargeDeviation()
+    {
+        var result = await CreateService(new FakeDammeRepository([SampleDam()])).ProevevejningAsync(3, 7, Vejning(10, 0.4m));
+
+        Assert.Equal(-27.3m, result!.AfvigelsePct);    // 40 g against 55 g
+        Assert.Contains("lettere end beregnet", result.Besked);
+        Assert.Contains("stor afvigelse", result.Besked);
+    }
+
+    [Fact]
+    public async Task ProevevejningReportsGrowthSinceLastWeighing()
+    {
+        var service = CreateService(new FakeDammeRepository([SampleDam()]),
+            TidligereVejning(Today.AddDays(-10), 50m), TidligereVejning(Today.AddDays(-20), 40m));
+
+        var result = await service.ProevevejningAsync(3, 7, Vejning(20, 1.2m));
+
+        Assert.Equal(Today.AddDays(-10), result!.ForrigeDato);
+        Assert.Equal(50m, result.ForrigeGnsVaegtGr);
+        Assert.Equal(10, result.Dage);
+        Assert.Equal(1m, result.TilvaekstGrPrDag);     // (60 − 50) / 10 days
+        Assert.Equal(1.82m, result.SgrPctPrDag);       // ln(60 / 50) / 10 × 100 = 1.823
+    }
+
+    [Fact]
+    public async Task ProevevejningIgnoresWeighingOnTheSameDayForGrowth()
+    {
+        var service = CreateService(new FakeDammeRepository([SampleDam()]), TidligereVejning(Today, 50m));
+
+        var result = await service.ProevevejningAsync(3, 7, Vejning(20, 1.2m));
+
+        Assert.Null(result!.ForrigeDato);
+        Assert.Null(result.SgrPctPrDag);
+    }
+
+    [Fact]
+    public async Task ProevevejningInEmptyPondIsRejected()
+    {
+        var repository = new FakeDammeRepository([SampleDam() with { FishAmount = 0, BiomassKg = 0, AvgWeightGr = null }]);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(
+            () => CreateService(repository).ProevevejningAsync(3, 7, Vejning(10, 1m)));
+
+        Assert.Equal("Dammen har ingen fisk at veje.", error.Errors["antalStk"][0]);
+        Assert.Null(repository.LastVejning);
+    }
+
+    public static TheoryData<ProevevejningRequest, string> InvalidVejninger => new()
+    {
+        { Vejning(null, 1m), "antalStk" },
+        { Vejning(0, 1m), "antalStk" },
+        { Vejning(1001, 60m), "antalStk" },
+        { Vejning(10, null), "biomasseKg" },
+        { Vejning(10, 0m), "biomasseKg" },
+        { Vejning(10, 0.0001m), "biomasseKg" },
+        { Vejning(10, 10_000m), "biomasseKg" },        // 1,000,000 g per fish
+        { Vejning(1000, 0.0004m), "biomasseKg" },      // rounds to 0 kg for the pond
+        { Vejning(10, 1m, Today.AddDays(1)), "dato" },
+        { new ProevevejningRequest(null, 10, 1m, null), "dato" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidVejninger))]
+    public async Task ProevevejningRejectsInvalidInput(ProevevejningRequest request, string field)
+    {
+        var repository = new FakeDammeRepository([SampleDam()]);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => CreateService(repository).ProevevejningAsync(3, 7, request));
+
+        Assert.Contains(field, error.Errors.Keys);
+        Assert.Null(repository.LastVejning);
+    }
+
+    [Fact]
+    public async Task ProevevejningReturnsNullForUnknownPond()
+    {
+        Assert.Null(await CreateService(new FakeDammeRepository([])).ProevevejningAsync(3, 99, Vejning(10, 1m)));
+    }
+
+    // ---- Foder og temperatur for flere damme ----
+
+    [Fact]
+    public async Task SaetFoderOgTempUpdatesOnlyChosenPondsAndReturnsAll()
+    {
+        var repository = new FakeDammeRepository([SampleDam(7), SampleDam(8) with { FoderId = null }, SampleDam(9)]);
+
+        var result = await CreateService(repository).SaetFoderOgTempAsync(3, new([7, 8, 8], 9.5m, 1));
+
+        Assert.Equal([7, 8], repository.LastFoderOgTemp!.Value.DamIds);
+        Assert.Equal(3, result.Count);
+        Assert.All(result.Where(d => d.Id != 9), d => Assert.Equal((9.5m, 1), (d.TempC, d.FoderId)));
+        Assert.Equal(11m, result.Single(d => d.Id == 9).TempC);
+    }
+
+    [Fact]
+    public async Task SaetFoderOgTempWithOnlyFoderKeepsTemperature()
+    {
+        var repository = new FakeDammeRepository([SampleDam(7) with { FoderId = null }]);
+
+        var result = await CreateService(repository).SaetFoderOgTempAsync(3, new([7], null, 1));
+
+        Assert.Equal((11m, 1), (result[0].TempC, result[0].FoderId));
+    }
+
+    public static TheoryData<FoderOgTempRequest, string> InvalidFoderOgTemp => new()
+    {
+        { new FoderOgTempRequest([7], null, null), "tempC" },
+        { new FoderOgTempRequest([], 10m, null), "damIds" },
+        { new FoderOgTempRequest(null, 10m, null), "damIds" },
+        { new FoderOgTempRequest([7, 99], 10m, null), "damIds" },   // 99 is not on this dambrug
+        { new FoderOgTempRequest([7], 1000m, null), "tempC" },
+        { new FoderOgTempRequest([7], 10.123m, null), "tempC" },
+        { new FoderOgTempRequest([7], null, 42), "foderId" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidFoderOgTemp))]
+    public async Task SaetFoderOgTempRejectsInvalidInput(FoderOgTempRequest request, string field)
+    {
+        var repository = new FakeDammeRepository([SampleDam(7)]);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => CreateService(repository).SaetFoderOgTempAsync(3, request));
+
+        Assert.Contains(field, error.Errors.Keys);
+        Assert.Null(repository.LastFoderOgTemp);
     }
 }

@@ -96,6 +96,8 @@ button.primary:hover:not(:disabled) {
 }
 
 .pond-actions {
+  display: flex;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
@@ -231,6 +233,16 @@ fieldset.choice legend {
   width: 100%;
 }
 
+/* One pond per line in "Foder og temperatur for dambruget". */
+fieldset.damme-valg {
+  flex-direction: column;
+  margin-top: 14px;
+}
+
+fieldset.damme-valg button.link {
+  align-self: flex-start;
+}
+
 .summary {
   margin: 16px 0 0;
   padding: 10px 12px;
@@ -251,6 +263,23 @@ fieldset.choice legend {
 
 .rettelse p {
   margin: 0 0 10px;
+}
+
+/* Feedback after a prøvevejning. */
+dl.feedback {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 16px 0 0;
+  font-size: 14px;
+}
+
+dl.feedback dt {
+  font-weight: 600;
+}
+
+dl.feedback dd {
+  margin: 0;
 }
 
 button.link {

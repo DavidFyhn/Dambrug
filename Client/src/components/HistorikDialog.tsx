@@ -15,9 +15,13 @@ const number = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 2 })
 const whole = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 0 })
 const date = new Intl.DateTimeFormat('da-DK', { dateStyle: 'short' })
 
-/** "+500" or "−50" for fish in or out; "1.000 → 950" for a rettelse, which records before and after. */
+/**
+ * "+500" or "−50" for fish in or out; "1.000 → 950" for a rettelse, which records before and after;
+ * "20 (prøve)" for a prøvevejning, whose amounts are the weighed sample.
+ */
 function maengde(row: Haendelse, foer: number | null, efter: number, format: Intl.NumberFormat) {
   if (row.type === 'rettelse') return `${format.format(foer ?? 0)} → ${format.format(efter)}`
+  if (row.type === 'proevevejning') return `${format.format(efter)} (prøve)`
   return `${udTyper.has(row.type) ? '−' : '+'}${format.format(efter)}`
 }
 
@@ -66,6 +70,10 @@ export function HistorikDialog({ dam, onClose }: Props) {
                   {haendelseNavn[row.type] ?? row.type}
                   {row.type === 'flyt_ud' && row.modpartTank && <> til {row.modpartTank}</>}
                   {row.type === 'flyt_ind' && row.modpartTank && <> fra {row.modpartTank}</>}
+                  {row.type === 'proevevejning' && row.fraAntalStk !== null && row.fraBiomasseKg !== null && (
+                    <><br /><small>Dam: {number.format(row.fraBiomasseKg)} → {number.format(
+                      Math.round((row.fraAntalStk * row.biomasseKg * 1000) / row.antalStk) / 1000)} kg</small></>
+                  )}
                 </td>
                 <td>{row.fiskeart ?? '–'}</td>
                 <td className="num">{maengde(row, row.fraAntalStk, row.antalStk, whole)}</td>

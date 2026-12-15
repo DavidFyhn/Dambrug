@@ -109,6 +109,21 @@ public static class DambrugAccess
             }
         }).AddEndpointFilter(RequireCsrfAsync);
 
+        ponds.MapPost("/foder-temperatur", async (FoderOgTempRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                return Results.Ok(await damme.SaetFoderOgTempAsync(FarmId(context.User)!.Value, request, cancellationToken));
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
         ponds.MapPut("/{damId:int}", async (int damId, UpdateDamRequest request, HttpContext context,
             [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
         {
@@ -153,6 +168,23 @@ public static class DambrugAccess
             {
                 var updated = await damme.FjernFiskAsync(FarmId(context.User)!.Value, damId, request, cancellationToken);
                 return updated is null ? Results.NotFound() : Results.Ok(updated);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        ponds.MapPost("/{damId:int}/proevevejning", async (int damId, ProevevejningRequest request, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var resultat = await damme.ProevevejningAsync(FarmId(context.User)!.Value, damId, request, cancellationToken);
+                return resultat is null ? Results.NotFound() : Results.Ok(resultat);
             }
             catch (Service.ValidationException exception)
             {

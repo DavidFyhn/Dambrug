@@ -35,4 +35,19 @@ public interface IDammeRepository
     /// or the target holds another species.
     /// </summary>
     Task<(Dam Fra, Dam Til)?> MoveFishAsync(int dambrugId, int fraDamId, int tilDamId, FiskFlytning fisk, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sets the pond's biomass to its fish count × the sample's average weight, rounded to 3 decimals,
+    /// and records the weighing, in one transaction.
+    /// Returns null if the pond does not exist for the dambrug, has fewer fish than the sample,
+    /// or the new biomass would round to 0.
+    /// </summary>
+    Task<VejningResultat?> WeighAsync(int dambrugId, int damId, Proevevejning vejning, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sets the temperature and/or feed type of several ponds of the dambrug at once. A null value leaves
+    /// that field as it is. Ponds of other dambrug are not touched. Returns how many ponds were updated.
+    /// </summary>
+    Task<int> SetFoderOgTempAsync(int dambrugId, IReadOnlyCollection<int> damIds, decimal? tempC, int? foderId,
+        CancellationToken cancellationToken = default);
 }

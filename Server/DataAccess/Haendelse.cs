@@ -18,7 +18,16 @@ public static class HaendelseType
 
     // A manual correction of the pond's count or biomass: records the numbers before and after.
     public const string Rettelse = "rettelse";
+
+    // A sample weighing: the sample's count and weight, and the pond's numbers before.
+    public const string Proevevejning = "proevevejning";
 }
+
+/// <summary>A weighed sample of AntalStk fish weighing BiomasseKg in total.</summary>
+public record Proevevejning(DateOnly Dato, int AntalStk, decimal BiomasseKg, string? Note);
+
+/// <summary>The pond after a sample weighing, and its fish count and biomass just before.</summary>
+public record VejningResultat(Dam Dam, int FoerAntalStk, decimal FoerBiomasseKg);
 
 /// <summary>
 /// Date and reason recorded as a rettelse when a pond is created or edited and its fish count
@@ -42,6 +51,8 @@ public record FiskFlytning(DateOnly Dato, int AntalStk, decimal BiomasseKg, stri
 /// One row of a pond's history. ModpartDamId/ModpartTank is the other pond in a move.
 /// For a rettelse, AntalStk/BiomasseKg are the numbers after and FraAntalStk/FraBiomasseKg the numbers before;
 /// GnsVaegtGr is null when the correction empties the pond.
+/// For a proevevejning, AntalStk/BiomasseKg/GnsVaegtGr are the sample, and FraAntalStk/FraBiomasseKg
+/// the pond's numbers just before the weighing.
 /// </summary>
 public record Haendelse(
     int Id,

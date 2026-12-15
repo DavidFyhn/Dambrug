@@ -123,6 +123,7 @@ export const haendelseNavn: Record<string, string> = {
   flyt_ud: 'Flyttet ud',
   flyt_ind: 'Flyttet ind',
   rettelse: 'Rettelse',
+  proevevejning: 'Prøvevejning',
 }
 
 /** Event types where fish leave the pond. */
@@ -231,6 +232,64 @@ export async function fetchHaendelser(damId: number, signal?: AbortSignal): Prom
   }
   if (!response.ok) {
     throw new Error(`Kunne ikke hente historikken (${response.status})`)
+  }
+  return response.json()
+}
+
+/** A sample weighing: antalStk fish from the pond weighing biomasseKg in total. */
+export type Proevevejning = {
+  dato: string
+  antalStk: number
+  biomasseKg: number
+  note: string | null
+}
+
+/** The pond after a sample weighing, with feedback. Growth fields are null without an earlier weighing. */
+export type ProevevejningResultat = {
+  dam: Dam
+  maaltGnsVaegtGr: number
+  /** The pond's average weight before the weighing; null if it had no biomass. */
+  beregnetGnsVaegtGr: number | null
+  /** + heavier / − lighter than recorded, in %. */
+  afvigelsePct: number | null
+  foerBiomasseKg: number
+  efterBiomasseKg: number
+  forrigeDato: string | null
+  forrigeGnsVaegtGr: number | null
+  dage: number | null
+  tilvaekstGrPrDag: number | null
+  sgrPctPrDag: number | null
+  besked: string
+}
+
+export function proevevejning(damId: number, vejning: Proevevejning): Promise<ProevevejningResultat> {
+  return postFisk(damId, 'proevevejning', vejning, 'Kunne ikke gemme prøvevejningen')
+}
+
+/** Temperature and/or feed type for several ponds at once. null leaves that field as it is in each pond. */
+export type FoderOgTemp = {
+  damIds: number[]
+  tempC: number | null
+  foderId: number | null
+}
+
+/** Saves temperature and/or feed type for the chosen ponds and returns all the dambrug's ponds. */
+export async function saetFoderOgTemp(body: FoderOgTemp): Promise<Dam[]> {
+  const response = await fetch('/api/damme/foder-temperatur', {
+    method: 'POST',
+    headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+  checkSession(response)
+  if (response.status === 400) {
+    const problem: { errors?: Record<string, string[]> } = await response.json().catch(() => ({}))
+    if (problem.errors) {
+      throw new ValidationError(problem.errors)
+    }
+  }
+  if (!response.ok) {
+    throw new Error(`Kunne ikke gemme foder og temperatur (${response.status})`)
   }
   return response.json()
 }

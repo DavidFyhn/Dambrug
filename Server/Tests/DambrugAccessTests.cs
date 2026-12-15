@@ -161,6 +161,16 @@ public sealed class DambrugAccessTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(fraDamId == dambrugId * 101 ? new FlytResultat(Pond(fraDamId, "Pond"), Pond(fraDamId + 1, "Other")) : null);
 
+        public Task<List<DamDto>> SaetFoderOgTempAsync(int dambrugId, FoderOgTempRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new List<DamDto> { Pond(dambrugId * 101, "Pond") });
+
+        public Task<ProevevejningResultat?> ProevevejningAsync(int dambrugId, int damId, ProevevejningRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(damId == dambrugId * 101
+                ? new ProevevejningResultat(Pond(damId, "Pond"), 50m, 50m, 0m, 1m, 1m, null, null, null, null, null, "OK")
+                : null);
+
         private static DamDto Pond(int id, string? name) =>
             new(id, name, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }

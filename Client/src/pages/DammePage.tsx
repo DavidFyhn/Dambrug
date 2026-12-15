@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { fetchDamme, fetchFiskearter, fetchFoder, type Dam, type Fiskeart, type Foder } from '../api/damme'
 import { EditDamDialog } from '../components/EditDamDialog'
 import { FjernFlytDialog } from '../components/FjernFlytDialog'
+import { FoderTempDialog } from '../components/FoderTempDialog'
 import { HistorikDialog } from '../components/HistorikDialog'
+import { ProevevejningDialog } from '../components/ProevevejningDialog'
 import { TilfoejFiskDialog } from '../components/TilfoejFiskDialog'
 
 type State =
@@ -40,6 +42,8 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
   const [fiskDam, setFiskDam] = useState<Dam | null>(null)
   const [historikDam, setHistorikDam] = useState<Dam | null>(null)
   const [udtag, setUdtag] = useState<{ mode: 'fjern' | 'flyt'; dam: Dam } | null>(null)
+  const [vejeDam, setVejeDam] = useState<Dam | null>(null)
+  const [foderTemp, setFoderTemp] = useState(false)
 
   useEffect(() => {
     const request = new AbortController()
@@ -60,7 +64,8 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
     return () => request.abort()
   }, [])
 
-  function saved(...updated: Dam[]) {
+  /** Puts updated ponds into the table. */
+  function merge(...updated: Dam[]) {
     setState((current) => {
       if (current.kind !== 'loaded') return current
       const ids = new Set(updated.map((dam) => dam.id))
@@ -69,6 +74,11 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
       damme.sort((a, b) => (a.tank ?? '').localeCompare(b.tank ?? '', 'da') || a.id - b.id)
       return { kind: 'loaded', damme }
     })
+  }
+
+  /** Puts updated ponds into the table and closes the dialog that saved them. */
+  function saved(...updated: Dam[]) {
+    merge(...updated)
     setEditing(undefined)
     setFiskDam(null)
     setUdtag(null)
@@ -91,6 +101,9 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
       {state.kind === 'loaded' && (
         <div className="pond-actions">
           <button type="button" className="add" onClick={() => setEditing(null)}>Tilføj dam</button>
+          <button type="button" className="edit" onClick={() => setFoderTemp(true)} disabled={state.damme.length === 0}>
+            Foder og temperatur
+          </button>
         </div>
       )}
 
@@ -158,6 +171,10 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
                     disabled={(dam.fishAmount ?? 0) === 0 || state.damme.length < 2} aria-label={`Flyt fisk fra dam ${dam.tank ?? dam.id}`}>
                     Flyt fisk
                   </button>
+                  <button type="button" onClick={() => setVejeDam(dam)}
+                    disabled={(dam.fishAmount ?? 0) === 0} aria-label={`Prøvevejning i dam ${dam.tank ?? dam.id}`}>
+                    Prøvevejning
+                  </button>
                   <button type="button" onClick={() => setHistorikDam(dam)} aria-label={`Historik for dam ${dam.tank ?? dam.id}`}>
                     Historik
                   </button>
@@ -199,6 +216,27 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
           damme={state.damme}
           onSaved={(damme) => saved(...damme)}
           onClose={() => setUdtag(null)}
+        />
+      )}
+
+      {foderTemp && state.kind === 'loaded' && (
+        <FoderTempDialog
+          damme={state.damme}
+          foder={foder}
+          onSaved={(damme) => {
+            merge(...damme)
+            setFoderTemp(false)
+          }}
+          onClose={() => setFoderTemp(false)}
+        />
+      )}
+
+      {vejeDam && (
+        <ProevevejningDialog
+          key={vejeDam.id}
+          dam={vejeDam}
+          onWeighed={(dam) => merge(dam)}
+          onClose={() => setVejeDam(null)}
         />
       )}
 

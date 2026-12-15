@@ -31,6 +31,18 @@ public interface IDammeService
     /// Returns null if the source pond does not exist or belongs to another dambrug.
     /// </summary>
     Task<FlytResultat?> FlytFiskAsync(int dambrugId, int fraDamId, FlytFiskRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records a sample weighing, sets the pond's biomass to fish count × the sample's average weight,
+    /// and returns feedback on the weighing.
+    /// Returns null if the pond does not exist or belongs to another dambrug.
+    /// </summary>
+    /// <summary>
+    /// Sets the temperature and/or feed type of the chosen ponds of the dambrug, and returns all its ponds.
+    /// </summary>
+    Task<List<DamDto>> SaetFoderOgTempAsync(int dambrugId, FoderOgTempRequest request, CancellationToken cancellationToken = default);
+
+    Task<ProevevejningResultat?> ProevevejningAsync(int dambrugId, int damId, ProevevejningRequest request, CancellationToken cancellationToken = default);
 }
 
 public class DammeService(
@@ -84,6 +96,52 @@ public class DammeService(
     /// Checks the pond's fields. The rettelse (today, with the note) is recorded by the repository
     /// only if the fish count or biomass changes.
     /// </summary>
+    public async Task<List<DamDto>> SaetFoderOgTempAsync(int dambrugId, FoderOgTempRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors.TryAdd(field, [message]);
+
+        var damIds = (request.DamIds ?? []).Distinct().ToList();
+        if (damIds.Count == 0)
+        {
+            Error("damIds", "Vælg mindst én dam.");
+        }
+        else
+        {
+            var egne = (await repository.GetByDambrugAsync(dambrugId, cancellationToken)).Select(d => d.Id).ToHashSet();
+            if (!damIds.All(egne.Contains)) Error("damIds", "En eller flere af dammene findes ikke.");
+        }
+
+        if (request.TempC is null && request.FoderId is null)
+        {
+            Error("tempC", "Angiv en temperatur, en fodertype eller begge.");
+        }
+        ValiderTemp(request.TempC, Error);
+        if (request.FoderId is { } foderId && !await foderRepository.ExistsAsync(foderId, cancellationToken))
+        {
+            Error("foderId", "Fodertypen findes ikke.");
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        await repository.SetFoderOgTempAsync(dambrugId, damIds, request.TempC, request.FoderId, cancellationToken);
+        return await GetForDambrugAsync(dambrugId, cancellationToken);
+    }
+
+    /// <summary>Checks a temperature against the database column: numeric(5,2).</summary>
+    private static void ValiderTemp(decimal? tempC, Action<string, string> error)
+    {
+        if (tempC is not { } temp) return;
+        if (temp is > MaxAbsTempC or < -MaxAbsTempC) error("tempC", "Temperaturen er uden for det tilladte område.");
+        else if (Decimals(temp) > 2) error("tempC", "Temperaturen må højst have 2 decimaler.");
+    }
+
     private async Task<(DamUpdate Input, Rettelse Rettelse)> ValidateAsync(UpdateDamRequest request, CancellationToken cancellationToken)
     {
         var errors = new Dictionary<string, string[]>();
@@ -105,11 +163,7 @@ public class DammeService(
         else if (request.FeedFedKg > MaxKg) Error("feedFedKg", "Fodret mængde er for stor.");
         else if (Decimals(request.FeedFedKg) > 3) Error("feedFedKg", "Fodret mængde må højst have 3 decimaler.");
 
-        if (request.TempC is { } temp)
-        {
-            if (temp is > MaxAbsTempC or < -MaxAbsTempC) Error("tempC", "Temperaturen er uden for det tilladte område.");
-            else if (Decimals(temp) > 2) Error("tempC", "Temperaturen må højst have 2 decimaler.");
-        }
+        ValiderTemp(request.TempC, Error);
 
         if (request.FoderId is { } foderId && !await foderRepository.ExistsAsync(foderId, cancellationToken))
         {
@@ -380,6 +434,113 @@ public class DammeService(
         var curve = await LoadCurveAsync(cancellationToken);
         return new FlytResultat(ToDto(nyFra, curve, tabeller), ToDto(nyTil, curve, tabeller));
     }
+
+    // Deviations below this are reported as matching; above StorAfvigelsePct the user is asked to check the numbers.
+    private const decimal PasserPct = 3m;
+    private const decimal StorAfvigelsePct = 25m;
+
+    public async Task<ProevevejningResultat?> ProevevejningAsync(int dambrugId, int damId, ProevevejningRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        EnsurePositive(damId, nameof(damId));
+
+        var errors = new Dictionary<string, string[]>();
+        void Error(string field, string message) => errors.TryAdd(field, [message]);
+
+        ValiderDato(request.Dato, Error);
+        var note = ValiderNote(request.Note, Error);
+
+        var dam = await repository.GetByIdAsync(dambrugId, damId, cancellationToken);
+        if (dam is null) return null;
+        var fisk = dam.FishAmount ?? 0;
+
+        if (fisk == 0) Error("antalStk", "Dammen har ingen fisk at veje.");
+        else if (request.AntalStk is not { } antal || antal <= 0) Error("antalStk", "Antal fisk i prøven skal være mindst 1.");
+        else if (antal > fisk) Error("antalStk", $"Dammen har kun {fisk} fisk.");
+
+        if (request.BiomasseKg is not { } kg || kg <= 0) Error("biomasseKg", "Prøvens vægt skal være over 0.");
+        else if (kg > MaxKg) Error("biomasseKg", "Prøvens vægt er for stor.");
+        else if (Decimals(kg) > 3) Error("biomasseKg", "Prøvens vægt må højst have 3 decimaler.");
+        else if (!errors.ContainsKey("antalStk"))
+        {
+            var n = request.AntalStk!.Value;
+            var efter = Math.Round(fisk * kg / n, 3, MidpointRounding.AwayFromZero);
+            if (kg * 1000 / n > MaxWeightGr) Error("biomasseKg", "Gennemsnitsvægten bliver urealistisk høj. Tjek prøvens vægt.");
+            else if (efter == 0) Error("biomasseKg", "Prøven er for let til at give dammen en biomasse. Vej flere fisk.");
+            else if (efter > MaxKg) Error("biomasseKg", "Dammens biomasse bliver for stor.");
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        var vejning = new Proevevejning(request.Dato!.Value, request.AntalStk!.Value, request.BiomasseKg!.Value, note);
+
+        // The latest earlier weighing, for growth since then. Read before saving this one.
+        var forrige = (await haendelseRepository.GetForDamAsync(dambrugId, damId, cancellationToken))
+            .FirstOrDefault(h => h.Type == HaendelseType.Proevevejning && h.Dato < vejning.Dato && h.GnsVaegtGr > 0);
+
+        var resultat = await repository.WeighAsync(dambrugId, damId, vejning, cancellationToken);
+        if (resultat is null)
+        {
+            // The pond was deleted, or lost fish, after we looked at it.
+            if (await repository.GetByIdAsync(dambrugId, damId, cancellationToken) is null) return null;
+            throw Aendret("antalStk");
+        }
+
+        var tabeller = await LoadFoderTabellerAsync([resultat.Dam], cancellationToken);
+        var dto = ToDto(resultat.Dam, await LoadCurveAsync(cancellationToken), tabeller);
+        return Feedback(dto, vejning, resultat, forrige);
+    }
+
+    /// <summary>Compares a sample weighing with the pond's recorded average weight and with the previous weighing.</summary>
+    public static ProevevejningResultat Feedback(DamDto dam, Proevevejning vejning, VejningResultat resultat, Haendelse? forrige)
+    {
+        static decimal Rund(decimal value, int decimals) => Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+
+        var maalt = vejning.BiomasseKg * 1000 / vejning.AntalStk;
+        decimal? beregnet = resultat.FoerAntalStk > 0 && resultat.FoerBiomasseKg > 0
+            ? resultat.FoerBiomasseKg * 1000 / resultat.FoerAntalStk
+            : null;
+        decimal? afvigelse = beregnet is { } b ? Rund((maalt - b) / b * 100, 1) : null;
+        var efterKg = dam.BiomassKg ?? 0;
+
+        int? dage = null;
+        decimal? tilvaekst = null, sgr = null;
+        if (forrige is { GnsVaegtGr: { } w1 })
+        {
+            dage = vejning.Dato.DayNumber - forrige.Dato.DayNumber;
+            tilvaekst = Rund((maalt - w1) / dage.Value, 2);
+            sgr = Rund((decimal)((Math.Log((double)maalt) - Math.Log((double)w1)) / dage.Value * 100), 2);
+        }
+
+        var besked = afvigelse switch
+        {
+            null => string.Create(Dansk, $"Dammens biomasse er sat til {efterKg:0.###} kg ud fra prøven."),
+            { } a when Math.Abs(a) < PasserPct => string.Create(Dansk, $"Vejningen passer med det beregnede ({Fortegn(a)} %)."),
+            { } a => string.Create(Dansk, $"Fiskene er {Math.Abs(a):0.#} % {(a > 0 ? "tungere" : "lettere")} end beregnet. ")
+                + string.Create(Dansk, $"Biomassen er rettet fra {resultat.FoerBiomasseKg:0.###} til {efterKg:0.###} kg."),
+        };
+        if (afvigelse is { } stor && Math.Abs(stor) >= StorAfvigelsePct)
+        {
+            besked += " Det er en stor afvigelse: tjek antallet af fisk i dammen, og at prøven er repræsentativ.";
+        }
+        if (tilvaekst is < 0)
+        {
+            besked += " Fiskene vejer mindre end ved sidste prøvevejning.";
+        }
+
+        return new ProevevejningResultat(dam, Rund(maalt, 2), beregnet is { } x ? Rund(x, 2) : null, afvigelse,
+            resultat.FoerBiomasseKg, efterKg, forrige?.Dato, forrige?.GnsVaegtGr is { } f ? Rund(f, 2) : null,
+            dage, tilvaekst, sgr, besked);
+    }
+
+    private static readonly System.Globalization.CultureInfo Dansk = System.Globalization.CultureInfo.GetCultureInfo("da-DK");
+
+    private static string Fortegn(decimal value) =>
+        value > 0 ? string.Create(Dansk, $"+{value:0.#}") : string.Create(Dansk, $"{value:0.#}");
 
     private static ValidationException Aendret(string field) => new(new Dictionary<string, string[]>
     {
