@@ -48,6 +48,12 @@ public interface IDammeRepository
     /// Sets the temperature and/or feed type of several ponds of the dambrug at once. A null value leaves
     /// that field as it is. Ponds of other dambrug are not touched. Returns how many ponds were updated.
     /// </summary>
+    /// <summary>
+    /// Deletes an empty pond of the dambrug, with its history and feedings. Returns false if there is no such pond
+    /// or it has fish.
+    /// </summary>
+    Task<bool> DeleteAsync(int dambrugId, int damId, CancellationToken cancellationToken = default);
+
     Task<int> SetFoderOgTempAsync(int dambrugId, IReadOnlyCollection<int> damIds, decimal? tempC, int? foderId,
         CancellationToken cancellationToken = default);
 }

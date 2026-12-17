@@ -6,10 +6,38 @@ public interface IHaendelseRepository
 {
     /// <summary>The pond's history, newest first. Empty if the pond does not belong to the dambrug.</summary>
     Task<List<Haendelse>> GetForDamAsync(int dambrugId, int damId, CancellationToken cancellationToken = default);
+
+    /// <summary>Dead fish registered from fra to til (both included), summed per pond and day, for all the dambrug's ponds.</summary>
+    Task<List<DoedeDag>> GetDoedeAsync(int dambrugId, DateOnly fra, DateOnly til, CancellationToken cancellationToken = default);
 }
+
+public record DoedeDag(int DamId, DateOnly Dato, int AntalStk, decimal BiomasseKg);
 
 public class HaendelseRepository(NpgsqlDataSource database) : IHaendelseRepository
 {
+    public async Task<List<DoedeDag>> GetDoedeAsync(int dambrugId, DateOnly fra, DateOnly til, CancellationToken cancellationToken = default)
+    {
+        await using var command = database.CreateCommand("""
+            SELECT h.dam_id, h.dato, sum(h.antal_stk)::int, sum(h.biomasse_kg)
+            FROM haendelse h
+            JOIN damme d ON d.id = h.dam_id
+            WHERE d.dambrug_id = $1 AND h.type = 'doed' AND h.dato BETWEEN $2 AND $3
+            GROUP BY h.dam_id, h.dato
+            ORDER BY h.dato, h.dam_id
+            """);
+        command.Parameters.AddWithValue(dambrugId);
+        command.Parameters.AddWithValue(fra);
+        command.Parameters.AddWithValue(til);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var rows = new List<DoedeDag>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new DoedeDag(reader.GetInt32(0), reader.GetFieldValue<DateOnly>(1), reader.GetInt32(2), reader.GetDecimal(3)));
+        }
+        return rows;
+    }
+
     public async Task<List<Haendelse>> GetForDamAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
     {
         await using var command = database.CreateCommand("""

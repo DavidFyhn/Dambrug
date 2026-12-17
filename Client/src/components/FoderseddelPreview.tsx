@@ -5,6 +5,8 @@ type Props = {
   ark: Fodringsark
   farmName: string
   onClose: () => void
+  /** Heading of the toolbar; defaults to "Udskriv fodersedler". */
+  titel?: string
 }
 
 /** Empty lines at the bottom of each sheet, for writing by hand. */
@@ -14,6 +16,8 @@ const en = new Intl.NumberFormat('da-DK', { minimumFractionDigits: 1, maximumFra
 const helt = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 0 })
 /** Feed: two decimals for small ponds (4,35), at least one for the rest (14,0). */
 const foder = new Intl.NumberFormat('da-DK', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
+/** Dead fish in kg: up to three decimals, as registered (0,213). */
+const doedeKg = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 3 })
 const pille = new Intl.NumberFormat('da-DK', { maximumFractionDigits: 1 })
 const dato = new Intl.DateTimeFormat('da-DK', { dateStyle: 'short' })
 const dagNavn = new Intl.DateTimeFormat('da-DK', { weekday: 'long' })
@@ -43,7 +47,7 @@ function temperatur(damme: FodringsarkDam[]) {
  * Print preview of the feeding sheet as "fodersedler": one A4 page per day, laid out like the
  * dambrug's own paper sheet, with empty columns for dead fish and notes.
  */
-export function FoderseddelPreview({ ark, farmName, onClose }: Props) {
+export function FoderseddelPreview({ ark, farmName, onClose, titel = 'Udskriv fodersedler' }: Props) {
   const alle = datoer(ark)
   const [valg, setValg] = useState<'alle' | string>('alle')
   const sider = valg === 'alle' ? alle : [valg]
@@ -51,7 +55,7 @@ export function FoderseddelPreview({ ark, farmName, onClose }: Props) {
   return (
     <div className="print-preview">
       <div className="print-toolbar no-print">
-        <h2>Udskriv fodersedler</h2>
+        <h2>{titel}</h2>
         <label>
           Udskriv{' '}
           <select value={valg} onChange={(e) => setValg(e.target.value)}>
@@ -86,8 +90,19 @@ function tal(dam: FodringsarkDam, dag: string) {
 }
 
 function Seddel({ ark, dato: dag, farmName }: { ark: Fodringsark; dato: string; farmName: string }) {
-  const linjer = ark.damme.map((dam) => ({ dam, dag: dam.dage.find((d) => d.dato === dag) ?? null, tal: tal(dam, dag) }))
+  const linjer = ark.damme.map((dam) => ({
+    dam,
+    dag: dam.dage.find((d) => d.dato === dag) ?? null,
+    tal: tal(dam, dag),
+    doede: ark.doede.find((d) => d.damId === dam.damId && d.dato === dag) ?? null,
+  }))
   const foderIalt = linjer.reduce((sum, l) => sum + (l.dag?.foderKg ?? 0), 0)
+  const doedeStkIalt = linjer.reduce((sum, l) => sum + (l.doede?.antalStk ?? 0), 0)
+  const doedeKgIalt = linjer.reduce((sum, l) => sum + (l.doede?.biomasseKg ?? 0), 0)
+  // With several feedings a day the sheet also shows each feeding's share of the day's feed.
+  const gange = ark.fodringerPrDag
+  const delt = gange > 1
+  const kolonner = delt ? 11 : 10
 
   return (
     <article className="print-side" aria-label={`Foderseddel ${dato.format(tilDato(dag))}`}>
@@ -95,6 +110,7 @@ function Seddel({ ark, dato: dag, farmName }: { ark: Fodringsark; dato: string; 
         <h3>Foderseddel</h3>
         <span>Dato: <strong>{dato.format(tilDato(dag))}</strong> ({dagNavn.format(tilDato(dag))})</span>
         <span>Temperatur: <strong>{temperatur(ark.damme)}</strong></span>
+        {delt && <span>Fodres: <strong>{gange} gange</strong></span>}
         <span className="seddel-farm">{farmName}</span>
       </header>
 
@@ -108,13 +124,14 @@ function Seddel({ ark, dato: dag, farmName }: { ark: Fodringsark; dato: string; 
             <th scope="col">Fodertype</th>
             <th scope="col" className="num">Pille str.</th>
             <th scope="col" className="num">Foder kg</th>
+            {delt && <th scope="col" className="num">Pr. fodring</th>}
             <th scope="col" className="skriv">Døde kg</th>
             <th scope="col" className="skriv">Døde stk</th>
             <th scope="col" className="note-felt">Note</th>
           </tr>
         </thead>
         <tbody>
-          {linjer.map(({ dam, dag: d, tal: t }) => (
+          {linjer.map(({ dam, dag: d, tal: t, doede }) => (
             <tr key={dam.damId}>
               <th scope="row">{dam.tank ?? `#${dam.damId}`}</th>
               <td className="num">{t ? en.format(t.kilo) : ''}</td>
@@ -123,14 +140,18 @@ function Seddel({ ark, dato: dag, farmName }: { ark: Fodringsark; dato: string; 
               <td>{dam.antalStk > 0 ? dam.fodertype ?? '' : ''}</td>
               <td className="num">{t && t.pille !== null ? `${pille.format(t.pille)} mm` : ''}</td>
               <td className="num"><strong>{d ? foder.format(d.foderKg) : ''}</strong></td>
-              <td className="skriv" />
-              <td className="skriv" />
-              <td className="note-felt">{dam.antalStk > 0 && !d && dam.besked ? <small>{dam.besked}</small> : ''}</td>
+              {delt && <td className="num">{d ? foder.format(d.foderKg / gange) : ''}</td>}
+              <td className="skriv num">{doede ? doedeKg.format(doede.biomasseKg) : ''}</td>
+              <td className="skriv num">{doede ? helt.format(doede.antalStk) : ''}</td>
+              <td className="note-felt">
+                {dam.antalStk > 0 && !d && dam.besked ? <small>{dam.besked}</small> : ''}
+                {d?.fodretKg !== undefined ? <small>Fodret: {foder.format(d.fodretKg)} kg</small> : ''}
+              </td>
             </tr>
           ))}
           {Array.from({ length: EKSTRA_LINJER }, (_, i) => (
             <tr key={`tom-${i}`} aria-hidden="true">
-              {Array.from({ length: 10 }, (_, j) => <td key={j} />)}
+              {Array.from({ length: kolonner }, (_, j) => <td key={j} />)}
             </tr>
           ))}
         </tbody>
@@ -138,8 +159,9 @@ function Seddel({ ark, dato: dag, farmName }: { ark: Fodringsark; dato: string; 
           <tr>
             <th scope="row" colSpan={6}>Foder i alt</th>
             <td className="num"><strong>{foder.format(foderIalt)}</strong></td>
-            <td className="skriv" />
-            <td className="skriv" />
+            {delt && <td className="num">{foder.format(foderIalt / gange)}</td>}
+            <td className="skriv num">{doedeStkIalt > 0 ? doedeKg.format(doedeKgIalt) : ''}</td>
+            <td className="skriv num">{doedeStkIalt > 0 ? helt.format(doedeStkIalt) : ''}</td>
             <td className="note-felt" />
           </tr>
         </tfoot>

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { fetchDamme, fetchFiskearter, fetchFoder, type Dam, type Fiskeart, type Foder } from '../api/damme'
+import { fetchDamme, fetchFiskearter, fetchFoder, sletDam, ValidationError, type Dam, type Fiskeart, type Foder } from '../api/damme'
 import { EditDamDialog } from '../components/EditDamDialog'
 import { FjernFlytDialog } from '../components/FjernFlytDialog'
 import { FoderTempDialog } from '../components/FoderTempDialog'
 import { FodringsarkPage } from './FodringsarkPage'
+import { FodringPage } from './FodringPage'
 import { HistorikDialog } from '../components/HistorikDialog'
 import { ProevevejningDialog } from '../components/ProevevejningDialog'
 import { TilfoejFiskDialog } from '../components/TilfoejFiskDialog'
+import { TidligereSedlerPage } from './TidligereSedlerPage'
 
 type State =
   | { kind: 'loading' }
@@ -45,7 +47,11 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
   const [udtag, setUdtag] = useState<{ mode: 'fjern' | 'flyt'; dam: Dam } | null>(null)
   const [vejeDam, setVejeDam] = useState<Dam | null>(null)
   const [foderTemp, setFoderTemp] = useState(false)
-  const [visning, setVisning] = useState<'damme' | 'fodringsark'>('damme')
+  const [visning, setVisning] = useState<'damme' | 'fodringsark' | 'fodring' | 'tidligere'>('damme')
+  // Bumped when coming back from a page that may have changed the ponds, so they are fetched again.
+  const [hentDamme, setHentDamme] = useState(0)
+  const [sletter, setSletter] = useState<number | null>(null)
+  const [sletFejl, setSletFejl] = useState<string | null>(null)
 
   useEffect(() => {
     const request = new AbortController()
@@ -64,7 +70,7 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
       })
 
     return () => request.abort()
-  }, [])
+  }, [hentDamme])
 
   /** Puts updated ponds into the table. */
   function merge(...updated: Dam[]) {
@@ -76,6 +82,24 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
       damme.sort((a, b) => (a.tank ?? '').localeCompare(b.tank ?? '', 'da') || a.id - b.id)
       return { kind: 'loaded', damme }
     })
+  }
+
+  async function slet(dam: Dam) {
+    if (!window.confirm(`Slet dam ${dam.tank ?? dam.id}? Dammens historik og registrerede fodringer slettes også.`)) return
+
+    setSletter(dam.id)
+    setSletFejl(null)
+    try {
+      await sletDam(dam.id)
+      setState((current) =>
+        current.kind === 'loaded' ? { kind: 'loaded', damme: current.damme.filter((d) => d.id !== dam.id) } : current)
+    } catch (error) {
+      setSletFejl(error instanceof ValidationError
+        ? Object.values(error.errors)[0]?.[0] ?? error.message
+        : error instanceof Error ? error.message : 'Ukendt fejl')
+    } finally {
+      setSletter(null)
+    }
   }
 
   /** Puts updated ponds into the table and closes the dialog that saved them. */
@@ -96,7 +120,18 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
       </header>
       {sessionMessage && <p role="alert">{sessionMessage}</p>}
 
-      {visning === 'fodringsark' && <FodringsarkPage farmName={farmName} onBack={() => setVisning('damme')} />}
+      {visning === 'fodringsark' && (
+        <FodringsarkPage farmName={farmName} onBack={() => setVisning('damme')} onRegistrer={() => setVisning('fodring')} />
+      )}
+      {visning === 'tidligere' && (
+        <TidligereSedlerPage farmName={farmName} onBack={() => setVisning('damme')} />
+      )}
+      {visning === 'fodring' && (
+        <FodringPage onBack={() => {
+          setVisning('damme')
+          setHentDamme((current) => current + 1)
+        }} />
+      )}
 
       {visning === 'damme' && <>
         {state.kind === 'loading' && <p role="status">Henter damme…</p>}
@@ -112,12 +147,21 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
             <button type="button" onClick={() => setVisning('fodringsark')} disabled={state.damme.length === 0}>
               Fodringsark
             </button>
+            <button type="button" onClick={() => setVisning('tidligere')}>
+              Tidligere fodersedler
+            </button>
+            <button type="button" onClick={() => setVisning('fodring')} disabled={state.damme.length === 0}>
+              Registrer fodring
+            </button>
           </div>
         )}
+
+        {sletFejl && <p role="alert">{sletFejl}</p>}
 
         {state.kind === 'loaded' && state.damme.length === 0 && <p>Du har ingen damme endnu.</p>}
 
         {state.kind === 'loaded' && state.damme.length > 0 && (
+          <div className="damme-tabel">
           <table>
             <thead>
               <tr>
@@ -189,11 +233,18 @@ export function DammePage({ farmName, onSignOut, signingOut, sessionMessage }: P
                     <button type="button" className="edit" onClick={() => setEditing(dam)} aria-label={`Rediger dam ${dam.tank ?? dam.id}`}>
                       Rediger
                     </button>
+                    {(dam.fishAmount ?? 0) === 0 && (
+                      <button type="button" className="danger" onClick={() => slet(dam)} disabled={sletter === dam.id}
+                        aria-label={`Slet dam ${dam.tank ?? dam.id}`}>
+                        {sletter === dam.id ? 'Sletter…' : 'Slet'}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         )}
 
         {editing !== undefined && (

@@ -11,6 +11,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFoderService, FoderService>();
         services.AddSingleton<IFiskeartService, FiskeartService>();
         services.AddSingleton<IFodringsarkService, FodringsarkService>();
+        services.AddSingleton<IFodringService, FodringService>();
         services.TryAddSingleton(TimeProvider.System);
         return services;
     }

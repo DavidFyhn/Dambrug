@@ -15,6 +15,7 @@ public static class DataAccessServiceCollectionExtensions
         services.AddSingleton<IFiskeartRepository, FiskeartRepository>();
         services.AddSingleton<IHaendelseRepository, HaendelseRepository>();
         services.AddSingleton<IDambrugIndstillingerRepository, DambrugIndstillingerRepository>();
+        services.AddSingleton<IFodringRepository, FodringRepository>();
         return services;
     }
 }

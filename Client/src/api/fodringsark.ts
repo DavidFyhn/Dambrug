@@ -8,6 +8,8 @@ export type FodringsarkDag = {
   gnsVaegtGr: number
   foderKg: number
   pilleMm: number | null
+  /** Only on an earlier, registered day: what was actually fed, when it differs from what the sheet said. */
+  fodretKg?: number
 }
 
 /** One pond. biomasseKg and gnsVaegtGr are its numbers now. If dage stops early or is empty, besked says why. */
@@ -25,12 +27,24 @@ export type FodringsarkDam = {
   besked: string | null
 }
 
+/** Dead fish already registered in a pond on one of the sheet's days (e.g. with "Fjern fisk"). */
+export type FodringsarkDoede = {
+  damId: number
+  dato: string
+  antalStk: number
+  biomasseKg: number
+}
+
 /** The feeding sheet: `dage` days from `fra` to `til`, for every pond with fish. */
 export type Fodringsark = {
   fra: string
   til: string
   dage: number
   damme: FodringsarkDam[]
+  /** How many times a day the fish are fed; the sheet splits the day's feed between them. */
+  fodringerPrDag: number
+  /** Deaths already registered on the sheet's days; the printed sheet writes them in the Døde columns. */
+  doede: FodringsarkDoede[]
 }
 
 export async function fetchFodringsark(signal?: AbortSignal): Promise<Fodringsark> {
@@ -43,11 +57,20 @@ export async function fetchFodringsark(signal?: AbortSignal): Promise<Fodringsar
 }
 
 /** Sets how often a new feeding sheet is made, in days (1-31). */
-export async function saetFodringsarkDage(dage: number): Promise<void> {
-  const response = await fetch('/api/fodringsark/dage', {
+export function saetFodringsarkDage(dage: number): Promise<void> {
+  return put('/api/fodringsark/dage', { dage })
+}
+
+/** Sets how many times a day the fish are fed (1-12). */
+export function saetFodringerPrDag(fodringer: number): Promise<void> {
+  return put('/api/fodringsark/fodringer', { fodringer })
+}
+
+async function put(path: string, body: unknown): Promise<void> {
+  const response = await fetch(path, {
     method: 'PUT',
     headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dage }),
+    body: JSON.stringify(body),
   })
 
   checkSession(response)

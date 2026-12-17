@@ -165,6 +165,9 @@ public sealed class DambrugAccessTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new List<DamDto> { Pond(dambrugId * 101, "Pond") });
 
+        public Task<bool> SletAsync(int dambrugId, int damId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(damId == dambrugId * 101);
+
         public Task<ProevevejningResultat?> ProevevejningAsync(int dambrugId, int damId, ProevevejningRequest request,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(damId == dambrugId * 101

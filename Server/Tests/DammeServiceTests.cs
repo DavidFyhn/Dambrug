@@ -99,6 +99,14 @@ public class DammeServiceTests
         }
 
         public Proevevejning? LastVejning { get; private set; }
+        public int? LastDelete { get; private set; }
+
+        /// <summary>Like the SQL: only deletes a pond without fish.</summary>
+        public Task<bool> DeleteAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
+        {
+            LastDelete = damId;
+            return Task.FromResult(damme.RemoveAll(d => d.Id == damId && (d.FishAmount ?? 0) == 0) > 0);
+        }
 
         /// <summary>Like the SQL: biomass = fish count × sample kg / sample count, rounded to 3 decimals.</summary>
         public Task<VejningResultat?> WeighAsync(int dambrugId, int damId, Proevevejning vejning, CancellationToken cancellationToken = default)
@@ -163,6 +171,9 @@ public class DammeServiceTests
     {
         public Task<List<Haendelse>> GetForDamAsync(int dambrugId, int damId, CancellationToken cancellationToken = default) =>
             Task.FromResult(rows.Where(h => h.DamId == damId).ToList());
+
+        public Task<List<DoedeDag>> GetDoedeAsync(int dambrugId, DateOnly fra, DateOnly til, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     /// <summary>A clock fixed at 14 December 2026, noon UTC.</summary>
@@ -213,8 +224,11 @@ public class DammeServiceTests
         new("T1", "active", 1000, 250m, 11.5m, 3.2m, 1, "F1", "P2");
 
     private static DammeService CreateService(FakeDammeRepository repository, params Haendelse[] historik) =>
+        CreateService(repository, null, historik);
+
+    private static DammeService CreateService(FakeDammeRepository repository, DateOnly? fodretTil, params Haendelse[] historik) =>
         new(repository, new FakeFoderRepository(1), new FakeFcrRepository(Curve), new FakeAnbefalingRepository(Tabel),
-            new FakeFiskeartRepository(), new FakeHaendelseRepository(historik), new FixedTime());
+            new FakeFiskeartRepository(), new FakeHaendelseRepository(historik), new FakeIndstillinger(7, fodretTil), new FixedTime());
 
     private static (decimal? Pct, decimal? PilleMm, decimal? FoderKg, decimal? TilvaekstKg, string? Besked) Forslag(Dam dam) =>
         DammeService.Forslag(
@@ -824,6 +838,59 @@ public class DammeServiceTests
     public async Task ProevevejningReturnsNullForUnknownPond()
     {
         Assert.Null(await CreateService(new FakeDammeRepository([])).ProevevejningAsync(3, 99, Vejning(10, 1m)));
+    }
+
+    [Theory]
+    [InlineData(-2, "Registrér fodringen til og med")]   // fed to the 12th: weighing on the 14th would skip the 13th
+    [InlineData(1, "Fodringen er registreret til og med")] // fed to the 15th: the 14th is already counted
+    public async Task ProevevejningMustFollowTheRegisteredFeeding(int fodretTilDage, string besked)
+    {
+        var repository = new FakeDammeRepository([SampleDam()]);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(
+            () => CreateService(repository, Today.AddDays(fodretTilDage)).ProevevejningAsync(3, 7, Vejning(20, 1.2m)));
+
+        Assert.StartsWith(besked, error.Errors["dato"][0]);
+        Assert.Null(repository.LastVejning);
+    }
+
+    [Theory]
+    [InlineData(0)]    // fed to today: the weighing is measured after today's feeding
+    [InlineData(-1)]   // fed to yesterday: the weighing replaces today's growth
+    public async Task ProevevejningOnTheRegisteredDayOrTheDayAfterIsAllowed(int fodretTilDage)
+    {
+        var result = await CreateService(new FakeDammeRepository([SampleDam()]), Today.AddDays(fodretTilDage))
+            .ProevevejningAsync(3, 7, Vejning(20, 1.2m));
+
+        Assert.NotNull(result);
+    }
+
+    // ---- Slet dam ----
+
+    [Fact]
+    public async Task SletRemovesAnEmptyPond()
+    {
+        var repository = new FakeDammeRepository([TomDam(7)]);
+
+        Assert.True(await CreateService(repository).SletAsync(3, 7));
+        Assert.Equal(7, repository.LastDelete);
+    }
+
+    [Fact]
+    public async Task SletRefusesAPondWithFish()
+    {
+        var repository = new FakeDammeRepository([SampleDam()]);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => CreateService(repository).SletAsync(3, 7));
+
+        Assert.Equal("Dammen har stadig fisk. Fjern eller flyt dem først.", error.Errors["dam"][0]);
+        Assert.Null(repository.LastDelete);
+    }
+
+    [Fact]
+    public async Task SletReturnsFalseForUnknownPond()
+    {
+        Assert.False(await CreateService(new FakeDammeRepository([])).SletAsync(3, 99));
     }
 
     // ---- Foder og temperatur for flere damme ----

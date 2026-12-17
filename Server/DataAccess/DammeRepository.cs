@@ -102,6 +102,17 @@ public class DammeRepository(NpgsqlDataSource database) : IDammeRepository
         return updated;
     }
 
+    public async Task<bool> DeleteAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
+    {
+        // haendelse and fodring rows go with the pond (ON DELETE CASCADE); moves from other ponds keep their row
+        // without the other pond (ON DELETE SET NULL).
+        await using var command = database.CreateCommand(
+            "DELETE FROM damme WHERE id = $1 AND dambrug_id = $2 AND COALESCE(fish_amount, 0) = 0");
+        command.Parameters.AddWithValue(damId);
+        command.Parameters.AddWithValue(dambrugId);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
     public async Task<int> SetFoderOgTempAsync(int dambrugId, IReadOnlyCollection<int> damIds, decimal? tempC, int? foderId,
         CancellationToken cancellationToken = default)
     {

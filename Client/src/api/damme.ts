@@ -76,6 +76,22 @@ export function updateDam(damId: number, dam: UpdateDam): Promise<Dam> {
   return saveDam(`/api/damme/${damId}`, 'PUT', dam)
 }
 
+/** Deletes an empty pond. A pond that still has fish is refused with a ValidationError. */
+export async function sletDam(damId: number): Promise<void> {
+  const response = await fetch(`/api/damme/${damId}`, { method: 'DELETE', headers: await csrfHeaders() })
+
+  checkSession(response)
+  if (response.status === 400) {
+    const problem: { errors?: Record<string, string[]> } = await response.json().catch(() => ({}))
+    if (problem.errors) {
+      throw new ValidationError(problem.errors)
+    }
+  }
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`Kunne ikke slette dammen (${response.status})`)
+  }
+}
+
 async function saveDam(url: string, method: 'POST' | 'PUT', dam: UpdateDam): Promise<Dam> {
   const response = await fetch(url, {
     method,

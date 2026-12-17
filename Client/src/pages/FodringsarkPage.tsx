@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { fetchFodringsark, saetFodringsarkDage, type Fodringsark, type FodringsarkDam } from '../api/fodringsark'
+import { fetchFodringsark, saetFodringerPrDag, saetFodringsarkDage, type Fodringsark, type FodringsarkDam } from '../api/fodringsark'
 import { ValidationError } from '../api/damme'
 import { FoderseddelPreview } from '../components/FoderseddelPreview'
 
 type Props = {
   farmName: string
   onBack: () => void
+  /** Opens the page where the sheet's feeding and deaths are registered afterwards. */
+  onRegistrer: () => void
 }
 
 type State =
@@ -38,12 +40,13 @@ function piller(dam: FodringsarkDam) {
   return sizes.length === 0 ? '–' : sizes.map((p) => number.format(p)).join(' → ')
 }
 
-export function FodringsarkPage({ farmName, onBack }: Props) {
+export function FodringsarkPage({ farmName, onBack, onRegistrer }: Props) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [reload, setReload] = useState(0)
   const [dage, setDage] = useState('')
   const [dageFejl, setDageFejl] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [fodringer, setFodringer] = useState('')
+  const [saving, setSaving] = useState<'dage' | 'fodringer' | null>(null)
   const [udskriv, setUdskriv] = useState(false)
 
   useEffect(() => {
@@ -53,6 +56,7 @@ export function FodringsarkPage({ farmName, onBack }: Props) {
       .then((ark) => {
         setState({ kind: 'loaded', ark })
         setDage(String(ark.dage))
+        setFodringer(String(ark.fodringerPrDag))
       })
       .catch((error: unknown) => {
         if (!request.signal.aborted) {
@@ -62,26 +66,37 @@ export function FodringsarkPage({ farmName, onBack }: Props) {
     return () => request.abort()
   }, [reload])
 
-  async function gemDage(event: FormEvent) {
-    event.preventDefault()
-    const value = Number(dage)
-    if (!Number.isInteger(value) || value < 1 || value > 31) {
-      setDageFejl('Vælg mellem 1 og 31 dage.')
+  /** Saves one of the sheet's settings after checking it is a whole number from 1 to max, then reloads the sheet. */
+  async function gem(hvad: 'dage' | 'fodringer', tekst: string, max: number, fejlTekst: string,
+    saet: (value: number) => Promise<void>) {
+    const value = Number(tekst)
+    if (!Number.isInteger(value) || value < 1 || value > max) {
+      setDageFejl(fejlTekst)
       return
     }
 
-    setSaving(true)
+    setSaving(hvad)
     setDageFejl(null)
     try {
-      await saetFodringsarkDage(value)
+      await saet(value)
       setReload((current) => current + 1)
     } catch (error) {
       setDageFejl(error instanceof ValidationError
         ? Object.values(error.errors)[0]?.[0] ?? error.message
         : error instanceof Error ? error.message : 'Ukendt fejl')
     } finally {
-      setSaving(false)
+      setSaving(null)
     }
+  }
+
+  function gemDage(event: FormEvent) {
+    event.preventDefault()
+    return gem('dage', dage, 31, 'Vælg mellem 1 og 31 dage.', saetFodringsarkDage)
+  }
+
+  function gemFodringer(event: FormEvent) {
+    event.preventDefault()
+    return gem('fodringer', fodringer, 12, 'Vælg mellem 1 og 12 fodringer.', saetFodringerPrDag)
   }
 
   if (udskriv && state.kind === 'loaded') {
@@ -95,6 +110,7 @@ export function FodringsarkPage({ farmName, onBack }: Props) {
         <button type="button" className="primary" onClick={() => setUdskriv(true)} disabled={state.kind !== 'loaded'}>
           Udskriv…
         </button>
+        <button type="button" onClick={onRegistrer}>Registrer fodring…</button>
       </div>
 
       {state.kind === 'loading' && <p role="status">Regner fodringsarket ud…</p>}
@@ -109,13 +125,32 @@ export function FodringsarkPage({ farmName, onBack }: Props) {
                 onChange={(e) => setDage(e.target.value)} aria-describedby="ark-dage-hjaelp" />
               {' '}{Number(dage) === 1 ? 'dag' : 'dage'}
             </label>
-            <button type="submit" className="primary" disabled={saving || dage === String(state.ark.dage)}>
-              {saving ? 'Gemmer…' : 'Gem'}
+            <button type="submit" className="primary" disabled={saving !== null || dage === String(state.ark.dage)}>
+              {saving === 'dage' ? 'Gemmer…' : 'Gem'}
             </button>
             {dageFejl && <small className="field-error" role="alert">{dageFejl}</small>}
             <small id="ark-dage-hjaelp">
-              Arket dækker {state.ark.dage} {state.ark.dage === 1 ? 'dag' : 'dage'} fra i dag og regnes ud fra dammenes
-              nuværende tal, så det følger prøvevejninger og ændringer.
+              Arket dækker {state.ark.dage} {state.ark.dage === 1 ? 'dag' : 'dage'} og regnes ud fra dammenes tal, så det
+              følger registreret fodring, døde, prøvevejninger og ændringer. Dage, der ikke er registreret endnu, regnes
+              med, som sedlen sagde.
+            </small>
+          </form>
+
+          <form className="ark-indstilling" onSubmit={gemFodringer} noValidate>
+            <label>
+              Fodres{' '}
+              <input type="number" inputMode="numeric" min={1} max={12} step={1} value={fodringer}
+                onChange={(e) => setFodringer(e.target.value)} aria-describedby="ark-fodringer-hjaelp" />
+              {' '}{Number(fodringer) === 1 ? 'gang' : 'gange'} om dagen
+            </label>
+            <button type="submit" className="primary"
+              disabled={saving !== null || fodringer === String(state.ark.fodringerPrDag)}>
+              {saving === 'fodringer' ? 'Gemmer…' : 'Gem'}
+            </button>
+            <small id="ark-fodringer-hjaelp">
+              {state.ark.fodringerPrDag > 1
+                ? 'Fodersedlen viser også, hvor meget der skal gives pr. fodring.'
+                : 'Sættes det til mere end 1, viser fodersedlen også, hvor meget der skal gives pr. fodring.'}
             </small>
           </form>
 

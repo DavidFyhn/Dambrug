@@ -5,24 +5,14 @@ namespace Tests;
 
 public class FodringsarkTests
 {
-    private static readonly DateOnly Today = new(2026, 12, 14);
-    private static readonly DateTimeOffset Updated = new(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+    private static readonly DateOnly Today = FoderData.Today;
 
     // Best Practice FCR: 0.75 at 50 g, 0.81 at 100 g.
     private static readonly FcrCurve Curve = new([(50m, 0.75m), (100m, 0.81m)]);
 
-    // Feed 1 at 50-60 g: 1.14 % at 10 °C and 1.32 % at 12 °C, 3 mm pellets.
-    private static readonly FoderAnbefaling[] TabelRows =
-    [
-        new(1, 50m, 60m, 3m, 10m, 1.14m),
-        new(1, 50m, 60m, 3m, 12m, 1.32m),
-    ];
+    private static readonly Dictionary<int, FoderTabel> Tabeller = new() { [1] = new FoderTabel(FoderData.TabelRows) };
 
-    private static readonly Dictionary<int, FoderTabel> Tabeller = new() { [1] = new FoderTabel(TabelRows) };
-
-    // 1000 fish, 55 kg (55 g), 10 °C, feed 1.
-    private static Dam SampleDam(int id = 7, int fisk = 1000, decimal kg = 55m) =>
-        new(id, $"T{id}", "active", fisk, fisk > 0 ? kg * 1000 / fisk : null, kg, 10m, 0m, 1, "Foder 1", null, null, Updated);
+    private static Dam SampleDam(int id = 7, int fisk = 1000, decimal kg = 55m) => FoderData.SampleDam(id, fisk, kg);
 
     [Fact]
     public void FremskrivAddsExpectedGrowthDayByDay()
@@ -116,6 +106,44 @@ public class FodringsarkTests
     }
 
     [Fact]
+    public async Task GetCarriesUnregisteredDaysForwardAsTheSheetSaid()
+    {
+        // Registered up to the day before yesterday: yesterday is carried forward, the sheet starts today.
+        var service = CreateService([SampleDam(7)], new FakeIndstillinger(2, fodretTil: Today.AddDays(-2)));
+
+        var sheet = await service.GetAsync(3);
+
+        Assert.Equal((Today, Today.AddDays(1)), (sheet!.Fra, sheet.Til));
+        // The same as day 2 of a sheet from yesterday: one day's growth already added.
+        Assert.Equal(new FodringsarkDag(Today, 55.83m, 55.8m, 0.64m, 3m), sheet.Damme[0].Dage[0]);
+        Assert.Equal(2, sheet.Damme[0].Dage.Count);
+    }
+
+    [Fact]
+    public async Task GetWhenTodayIsRegisteredStartsTomorrowFromThePondsNumbers()
+    {
+        var service = CreateService([SampleDam(7)], new FakeIndstillinger(2, fodretTil: Today));
+
+        var sheet = await service.GetAsync(3);
+
+        Assert.Equal(Today.AddDays(1), sheet!.Fra);
+        Assert.Equal(new FodringsarkDag(Today.AddDays(1), 55m, 55m, 0.63m, 3m), sheet.Damme[0].Dage[0]);
+    }
+
+    [Fact]
+    public async Task GetAfterTheFishOutgrewTheFeedShowsTheLastKnownNumbers()
+    {
+        // Registered up to 10 December. 59.5 g fits 50-60 g on the 11th; on the 12th the fish are too big.
+        var service = CreateService([SampleDam(7, kg: 59.5m)], new FakeIndstillinger(2, fodretTil: Today.AddDays(-4)));
+
+        var dam = (await service.GetAsync(3))!.Damme[0];
+
+        Assert.Empty(dam.Dage);
+        Assert.Equal((59.5m, 59.5m, 3m), (dam.BiomasseKg, dam.GnsVaegtGr, dam.PilleMm));
+        Assert.StartsWith("Fra 12. december: ", dam.Besked);
+    }
+
+    [Fact]
     public async Task GetReturnsNullForUnknownDambrug()
     {
         Assert.Null(await CreateService([], dage: null).GetAsync(3));
@@ -145,57 +173,50 @@ public class FodringsarkTests
         Assert.Equal(14, indstillinger.Dage);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(13)]
+    public async Task SetFodringerPrDagRejectsOutsideOneToTwelve(int? fodringer)
+    {
+        var indstillinger = new FakeIndstillinger(7);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(
+            () => CreateService([], indstillinger).SetFodringerPrDagAsync(3, new(fodringer)));
+
+        Assert.Contains("fodringer", error.Errors.Keys);
+        Assert.Equal(1, indstillinger.FodringerPrDag);
+    }
+
+    [Fact]
+    public async Task FodringerPrDagIsSavedAndShownOnTheSheet()
+    {
+        var indstillinger = new FakeIndstillinger(7);
+        var service = CreateService([SampleDam()], indstillinger);
+
+        Assert.True(await service.SetFodringerPrDagAsync(3, new(3)));
+        Assert.Equal(3, (await service.GetAsync(3))!.FodringerPrDag);
+    }
+
+    [Fact]
+    public async Task SheetShowsDeathsAlreadyRegisteredOnItsDays()
+    {
+        var service = CreateService([SampleDam()], new FakeIndstillinger(2),
+            new DoedeDag(7, Today.AddDays(-1), 5, 0.3m),   // before the sheet
+            new DoedeDag(7, Today, 2, 0.11m),
+            new DoedeDag(7, Today.AddDays(1), 1, 0.06m),
+            new DoedeDag(7, Today.AddDays(2), 4, 0.2m));   // after the sheet
+
+        var ark = await service.GetAsync(3);
+
+        Assert.Equal(
+            [new FodringsarkDoede(7, Today, 2, 0.11m), new FodringsarkDoede(7, Today.AddDays(1), 1, 0.06m)],
+            ark!.Doede);
+    }
+
     private static FodringsarkService CreateService(List<Dam> damme, int? dage) =>
         CreateService(damme, new FakeIndstillinger(dage));
 
-    private static FodringsarkService CreateService(List<Dam> damme, FakeIndstillinger indstillinger) =>
-        new(new FakeDamme(damme), indstillinger, new FakeFcr(), new FakeAnbefalinger(), new FixedTime());
-
-    private sealed class FakeIndstillinger(int? dage) : IDambrugIndstillingerRepository
-    {
-        public int? Dage { get; private set; } = dage;
-
-        public Task<int?> GetFodringsarkDageAsync(int dambrugId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Dage);
-
-        public Task<bool> SetFodringsarkDageAsync(int dambrugId, int dage, CancellationToken cancellationToken = default)
-        {
-            if (Dage is null) return Task.FromResult(false);
-            Dage = dage;
-            return Task.FromResult(true);
-        }
-    }
-
-    /// <summary>Only listing ponds is used by the feeding sheet.</summary>
-    private sealed class FakeDamme(List<Dam> damme) : IDammeRepository
-    {
-        public Task<List<Dam>> GetByDambrugAsync(int dambrugId, CancellationToken cancellationToken = default) => Task.FromResult(damme);
-        public Task<Dam> CreateAsync(int dambrugId, DamUpdate update, Rettelse rettelse, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Dam?> UpdateAsync(int dambrugId, int damId, DamUpdate update, Rettelse rettelse, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Dam?> GetByIdAsync(int dambrugId, int damId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Dam?> AddFishAsync(int dambrugId, int damId, FiskTilfoejelse fisk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Dam?> RemoveFishAsync(int dambrugId, int damId, FiskFjernelse fisk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<(Dam Fra, Dam Til)?> MoveFishAsync(int dambrugId, int fraDamId, int tilDamId, FiskFlytning fisk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<VejningResultat?> WeighAsync(int dambrugId, int damId, Proevevejning vejning, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<int> SetFoderOgTempAsync(int dambrugId, IReadOnlyCollection<int> damIds, decimal? tempC, int? foderId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    private sealed class FakeFcr : IFcrRepository
-    {
-        public Task<List<FcrPoint>> GetCurveAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new List<FcrPoint> { new(50m, 0.68m, 0.75m), new(100m, 0.74m, 0.81m) });
-    }
-
-    private sealed class FakeAnbefalinger : IFoderAnbefalingRepository
-    {
-        public Task<List<FoderAnbefaling>> GetForFoderAsync(IReadOnlyCollection<int> foderIds, CancellationToken cancellationToken = default) =>
-            Task.FromResult(TabelRows.Where(r => foderIds.Contains(r.FoderId)).ToList());
-    }
-
-    /// <summary>A clock fixed at 14 December 2026, noon UTC.</summary>
-    private sealed class FixedTime : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-    }
+    private static FodringsarkService CreateService(List<Dam> damme, FakeIndstillinger indstillinger, params DoedeDag[] doede) =>
+        new(new FakeDamme(damme), indstillinger, new FakeFcr(), new FakeAnbefalinger(), new FakeDoede(doede), new FixedTime14Dec());
 }

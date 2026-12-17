@@ -29,7 +29,6 @@ body {
 }
 
 main {
-  max-width: 1200px;
   margin: 0 auto;
   padding: 24px;
 }
@@ -207,9 +206,67 @@ button.danger:hover:not(:disabled) {
   background: #fdecea;
 }
 
+/* The pond list: as wide as the screen; if it is still too wide it scrolls inside its box,
+   with the tank name on the left and the buttons on the right staying in view. */
+.damme-tabel {
+  overflow-x: auto;
+  border: 1px solid #e1e5e9;
+  border-radius: 6px;
+}
+
+.damme-tabel th,
+.damme-tabel td {
+  padding: 6px 10px;
+}
+
+.damme-tabel thead th {
+  white-space: normal;
+  vertical-align: bottom;
+  min-width: 4em;
+}
+
+.damme-tabel td.note {
+  min-width: 16em;
+  max-width: 22em;
+}
+
+.damme-tabel tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #fff;
+}
+
+.damme-tabel thead tr > :first-child,
+.damme-tabel thead tr > :last-child {
+  background: #eef2f5;
+}
+
+.damme-tabel tr > :last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: #fff;
+  box-shadow: -1px 0 0 #e1e5e9;
+}
+
 td.row-actions {
-  display: flex;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 4px;
+}
+
+td.row-actions button {
+  padding: 3px 8px;
+  font-size: 13px;
+}
+
+/* Greyed out with colour, not opacity: a see-through button over the sticky cell can disappear when scrolled. */
+td.row-actions button:disabled {
+  opacity: 1;
+  color: #9aa5b1;
+  border-color: #d9dee3;
+  background: #f4f6f8;
 }
 
 dialog.wide {
@@ -251,6 +308,39 @@ fieldset.damme-valg button.link {
   gap: 8px 12px;
   margin-bottom: 16px;
   font-size: 14px;
+}
+
+.ark-indstilling input.dato {
+  width: auto;
+}
+
+.ark-indstilling.alle-dage {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #e1e5e9;
+}
+
+table.fodring input {
+  width: 6em;
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid #c3cad1;
+  border-radius: 6px;
+}
+
+table.fodring td:last-child input {
+  width: 12em;
+}
+
+table.fodring small.field-error {
+  display: block;
+  white-space: normal;
+  max-width: 14em;
+}
+
+.hint {
+  font-size: 14px;
+  color: #4b5560;
 }
 
 .ark-indstilling input {
@@ -466,3 +556,15 @@ table.seddel tr {
   }
 }
 
+
+/* Tabs in the history dialog. */
+.faner {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.faner button[aria-pressed='true'] {
+  font-weight: 600;
+  border-bottom: 2px solid currentColor;
+}

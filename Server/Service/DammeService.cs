@@ -12,6 +12,12 @@ public interface IDammeService
     Task<DamDto?> UpdateAsync(int dambrugId, int damId, UpdateDamRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Deletes an empty pond with its history. A pond with fish is refused: remove or move the fish first.
+    /// Returns false if the pond does not exist or belongs to another dambrug.
+    /// </summary>
+    Task<bool> SletAsync(int dambrugId, int damId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Adds fish from a purchase or hatching and records it in the pond's history.
     /// Returns null if the pond does not exist or belongs to another dambrug.
     /// </summary>
@@ -52,8 +58,33 @@ public class DammeService(
     IFoderAnbefalingRepository anbefalingRepository,
     IFiskeartRepository fiskeartRepository,
     IHaendelseRepository haendelseRepository,
+    IDambrugIndstillingerRepository indstillinger,
     TimeProvider timeProvider) : IDammeService
 {
+    public async Task<bool> SletAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
+    {
+        EnsurePositive(dambrugId, nameof(dambrugId));
+        EnsurePositive(damId, nameof(damId));
+
+        var dam = await repository.GetByIdAsync(dambrugId, damId, cancellationToken);
+        if (dam is null) return false;
+        if (dam.FishAmount is > 0)
+        {
+            throw new ValidationException(new Dictionary<string, string[]>
+            {
+                ["dam"] = ["Dammen har stadig fisk. Fjern eller flyt dem først."],
+            });
+        }
+
+        if (!await repository.DeleteAsync(dambrugId, damId, cancellationToken))
+        {
+            // Deleted, or given fish, after we looked at it.
+            if (await repository.GetByIdAsync(dambrugId, damId, cancellationToken) is null) return false;
+            throw Aendret("dam");
+        }
+        return true;
+    }
+
     // Limits from the database columns: numeric(14,3) for kg, numeric(5,2) for temperature,
     // numeric(8,2) for an average weight in grams.
     private const decimal MaxKg = 99_999_999_999.999m;
@@ -440,6 +471,17 @@ public class DammeService(
 
         ValiderDato(request.Dato, Error);
         var note = ValiderNote(request.Note, Error);
+
+        // Once feeding is registered, the pond's biomass is as of the last registered day. A weighing must be that
+        // day or the next morning: later, the unregistered days' growth would be added again when they are
+        // registered; earlier, the growth registered since would be lost.
+        if (request.Dato is { } vejeDato && (await indstillinger.GetAsync(dambrugId, cancellationToken))?.FodretTil is { } fodretTil)
+        {
+            if (vejeDato > fodretTil.AddDays(1))
+                Error("dato", string.Create(Dansk, $"Registrér fodringen til og med {vejeDato.AddDays(-1):d. MMMM} først, så tilvæksten ikke tælles med to gange."));
+            else if (vejeDato < fodretTil)
+                Error("dato", string.Create(Dansk, $"Fodringen er registreret til og med {fodretTil:d. MMMM}. Prøvevejningen skal ligge den dag eller dagen efter."));
+        }
 
         var dam = await repository.GetByIdAsync(dambrugId, damId, cancellationToken);
         if (dam is null) return null;

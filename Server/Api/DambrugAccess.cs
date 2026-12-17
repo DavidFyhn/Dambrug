@@ -124,6 +124,33 @@ public static class DambrugAccess
             }
         }).AddEndpointFilter(RequireCsrfAsync);
 
+        ponds.MapDelete("/{damId:int}", async (int damId, HttpContext context,
+            [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (damme is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                return await damme.SletAsync(FarmId(context.User)!.Value, damId, cancellationToken)
+                    ? Results.NoContent()
+                    : Results.NotFound();
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        ponds.MapGet("/{damId:int}/fodringer", async (int damId, HttpContext context,
+            [FromServices] IFodringService? fodringer, CancellationToken cancellationToken) =>
+        {
+            if (damId <= 0) return Results.BadRequest(new { error = "Dam id must be positive." });
+            if (fodringer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            var rows = await fodringer.GetForDamAsync(FarmId(context.User)!.Value, damId, cancellationToken);
+            return rows is null ? Results.NotFound() : Results.Ok(rows);
+        });
+
         ponds.MapPut("/{damId:int}", async (int damId, UpdateDamRequest request, HttpContext context,
             [FromServices] IDammeService? damme, CancellationToken cancellationToken) =>
         {
@@ -237,6 +264,93 @@ public static class DambrugAccess
             var sheet = await ark.GetAsync(FarmId(context.User)!.Value, cancellationToken);
             return sheet is null ? Results.NotFound() : Results.Ok(sheet);
         });
+        var fodring = app.MapGroup("/api/fodring").RequireAuthorization("DambrugAccount");
+        fodring.MapGet("", async (DateOnly? foersteDag, HttpContext context, [FromServices] IFodringService? fodringer,
+            CancellationToken cancellationToken) =>
+        {
+            if (fodringer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            var dag = await fodringer.GetAsync(FarmId(context.User)!.Value, foersteDag, cancellationToken);
+            return dag is null ? Results.NotFound() : Results.Ok(dag);
+        });
+        fodring.MapGet("/sedler", async (DateOnly? dato, HttpContext context, [FromServices] IFodringService? fodringer,
+            CancellationToken cancellationToken) =>
+        {
+            if (fodringer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var seddel = await fodringer.GetTidligereAsync(FarmId(context.User)!.Value, dato, cancellationToken);
+                return seddel is null ? Results.NotFound() : Results.Ok(seddel);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        });
+        fodring.MapPost("/dag", async (RegistrerDagRequest request, HttpContext context,
+            [FromServices] IFodringService? fodringer, CancellationToken cancellationToken) =>
+        {
+            if (fodringer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var naeste = await fodringer.RegistrerDagAsync(FarmId(context.User)!.Value, request, cancellationToken);
+                return naeste is null ? Results.NotFound() : Results.Ok(naeste);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+        fodring.MapPost("/til", async (RegistrerTilRequest request, HttpContext context,
+            [FromServices] IFodringService? fodringer, CancellationToken cancellationToken) =>
+        {
+            if (fodringer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var resultat = await fodringer.RegistrerTilAsync(FarmId(context.User)!.Value, request, cancellationToken);
+                return resultat is null ? Results.NotFound() : Results.Ok(resultat);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        fodring.MapPost("/fortryd", async (HttpContext context, [FromServices] IFodringService? fodringer,
+            CancellationToken cancellationToken) =>
+        {
+            if (fodringer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                var dag = await fodringer.FortrydAsync(FarmId(context.User)!.Value, cancellationToken);
+                return dag is null ? Results.NotFound() : Results.Ok(dag);
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
+        fodringsark.MapPut("/fodringer", async (FodringerPrDagRequest request, HttpContext context,
+            [FromServices] IFodringsarkService? ark, CancellationToken cancellationToken) =>
+        {
+            if (ark is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            try
+            {
+                return await ark.SetFodringerPrDagAsync(FarmId(context.User)!.Value, request, cancellationToken)
+                    ? Results.NoContent()
+                    : Results.NotFound();
+            }
+            catch (Service.ValidationException exception)
+            {
+                return Results.ValidationProblem(exception.Errors);
+            }
+        }).AddEndpointFilter(RequireCsrfAsync);
+
         fodringsark.MapPut("/dage", async (FodringsarkDageRequest request, HttpContext context,
             [FromServices] IFodringsarkService? ark, CancellationToken cancellationToken) =>
         {
