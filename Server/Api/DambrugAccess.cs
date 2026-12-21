@@ -1,11 +1,9 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
-using DataAccess;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Service;
 
@@ -50,7 +48,6 @@ public static class DambrugAccess
             options.Cookie.SameSite = SameSiteMode.Strict;
             options.Cookie.SecurePolicy = securePolicy;
         });
-        builder.Services.AddSingleton<DambrugPasswords>();
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -370,15 +367,15 @@ public static class DambrugAccess
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest request, HttpContext context,
-        [FromServices] IDambrugAccounts? accounts, DambrugPasswords passwords, CancellationToken cancellationToken)
+        [FromServices] ILoginService? login, CancellationToken cancellationToken)
     {
         var email = request.Email?.Trim();
         if (email is not { Length: > 0 and <= 254 } || request.Password is not { Length: > 0 and <= 256 } password)
             return Results.BadRequest();
-        if (accounts is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (login is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-        var account = await accounts.FindByEmailAsync(email, cancellationToken);
-        if (!passwords.Verify(account, password) || account is null) return Results.Unauthorized();
+        var account = await login.LoginAsync(email, password, cancellationToken);
+        if (account is null) return Results.Unauthorized();
 
         var identity = new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, account.Id.ToString(CultureInfo.InvariantCulture)),
@@ -402,32 +399,4 @@ public static class DambrugAccess
     }
 
     public sealed record LoginRequest(string? Email, string? Password);
-}
-
-public sealed class DambrugPasswords
-{
-    private readonly PasswordHasher<object> hasher = new();
-    private readonly object user = new();
-    private readonly string dummyHash;
-
-    public DambrugPasswords() => dummyHash = hasher.HashPassword(user, Guid.NewGuid().ToString());
-
-    public string Hash(string password) => hasher.HashPassword(user, password);
-
-    public bool Verify(DambrugAccount? account, string password)
-    {
-        if (account is not null)
-        {
-            try
-            {
-                // A placeholder or a legacy format requires an explicit password reset.
-                if (account.PasswordHash.StartsWith("AQAAAA", StringComparison.Ordinal))
-                    return hasher.VerifyHashedPassword(user, account.PasswordHash, password) != PasswordVerificationResult.Failed;
-            }
-            catch (FormatException) { }
-        }
-
-        _ = hasher.VerifyHashedPassword(user, dummyHash, password);
-        return false;
-    }
 }

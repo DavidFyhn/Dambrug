@@ -18,7 +18,9 @@ public sealed class DambrugAccessTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.AddDambrugAccess();
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        builder.Services.AddSingleton<DambrugPasswords>();
         builder.Services.AddSingleton<IDambrugAccounts, Accounts>();
+        builder.Services.AddSingleton<ILoginService, LoginService>();
         builder.Services.AddSingleton<IDammeService, Ponds>();
         await using var app = builder.Build();
         app.MapDambrugAccess();

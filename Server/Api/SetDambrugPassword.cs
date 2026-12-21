@@ -1,11 +1,11 @@
-using DataAccess;
+using Service;
 
 public static class SetDambrugPassword
 {
     public static async Task<int> RunAsync(IServiceProvider services, string email)
     {
-        var accounts = services.GetService<IDambrugAccounts>();
-        if (accounts is null)
+        var login = services.GetService<ILoginService>();
+        if (login is null)
         {
             Console.Error.WriteLine("No Dambrug database connection is configured.");
             return 1;
@@ -17,7 +17,7 @@ public static class SetDambrugPassword
             return 1;
         }
 
-        var account = await accounts.FindByEmailAsync(email.Trim(), CancellationToken.None);
+        var account = await login.FindAsync(email);
         if (account is null)
         {
             Console.Error.WriteLine("No unique Dambrug account matches that email.");
@@ -28,16 +28,23 @@ public static class SetDambrugPassword
         var password = ReadPassword();
         Console.Write("Repeat password: ");
         var confirmation = ReadPassword();
-        if (password.Length is < 12 or > 256 || password != confirmation)
+        if (password != confirmation)
         {
-            Console.Error.WriteLine("Passwords did not match or have an invalid length. Nothing was changed.");
+            Console.Error.WriteLine("Passwords did not match. Nothing was changed.");
             return 1;
         }
 
-        var hash = services.GetRequiredService<DambrugPasswords>().Hash(password);
-        if (!await accounts.SetPasswordHashAsync(account.Id, hash, CancellationToken.None))
+        try
         {
-            Console.Error.WriteLine("Could not update the account.");
+            if (!await login.SetPasswordAsync(account.Id, password))
+            {
+                Console.Error.WriteLine("Could not update the account.");
+                return 1;
+            }
+        }
+        catch (ValidationException)
+        {
+            Console.Error.WriteLine("The password has an invalid length. Nothing was changed.");
             return 1;
         }
 

@@ -1,4 +1,3 @@
-using DataAccess;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc;
 using Service;
@@ -18,8 +17,7 @@ builder.AddDambrugAccess();
 var connectionString = builder.Configuration.GetConnectionString("Dambrug");
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
-    builder.Services.AddDataAccess(connectionString);
-    builder.Services.AddServices();
+    builder.Services.AddServices(connectionString);
 }
 
 await using var app = builder.Build();
@@ -36,11 +34,10 @@ app.MapDambrugAccess();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapGet("/api/db-check", async ([FromServices] Npgsql.NpgsqlDataSource? database) =>
+    app.MapGet("/api/db-check", async ([FromServices] IDatabaseStatusService? database, CancellationToken cancellationToken) =>
     {
         if (database is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        await using var command = database.CreateCommand("SELECT 1");
-        await command.ExecuteScalarAsync();
+        await database.CheckAsync(cancellationToken);
         return Results.Ok(new { status = "Database connected" });
     });
 }

@@ -87,7 +87,7 @@ export function App() {
 
   return (
     <main className="login">
-      <h1>Log ind på Dambrug</h1>
+      <h1>Log ind på FishFeeder</h1>
       <form onSubmit={submit}>
         <label className="field">
           <span>E-mail</span>
