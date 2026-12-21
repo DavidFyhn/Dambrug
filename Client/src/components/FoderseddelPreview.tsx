@@ -145,7 +145,8 @@ function Seddel({ ark, dato: dag, farmName }: { ark: Fodringsark; dato: string; 
               <td className="skriv num">{doede ? helt.format(doede.antalStk) : ''}</td>
               <td className="note-felt">
                 {dam.antalStk > 0 && !d && dam.besked ? <small>{dam.besked}</small> : ''}
-                {d?.fodretKg !== undefined ? <small>Fodret: {foder.format(d.fodretKg)} kg</small> : ''}
+                {d?.fodretKg !== undefined ? <small>Fodret: {foder.format(d.fodretKg)} kg{d.note ? '. ' : ''}</small> : ''}
+                {d?.note ? <small>{d.note}</small> : ''}
               </td>
             </tr>
           ))}

@@ -144,6 +144,7 @@ function FodringTabel({ state }: { state: State<FodringHistorik> }) {
           <th scope="col" className="num">Tilvækst (kg)</th>
           <th scope="col" className="num">Døde stk.</th>
           <th scope="col" className="num">Døde kg</th>
+          <th scope="col">Note</th>
         </tr>
       </thead>
       <tbody>
@@ -156,6 +157,7 @@ function FodringTabel({ state }: { state: State<FodringHistorik> }) {
             <td className="num">{kg.format(row.tilvaekstKg)}</td>
             <td className="num">{row.doedeStk === 0 ? '–' : whole.format(row.doedeStk)}</td>
             <td className="num">{row.doedeStk === 0 ? '–' : number.format(row.doedeKg)}</td>
+            <td className="note">{row.note ?? ''}</td>
           </tr>
         ))}
       </tbody>

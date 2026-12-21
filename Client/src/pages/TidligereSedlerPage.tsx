@@ -57,6 +57,7 @@ function somArk(seddel: TidligereSeddel, dato: string): Fodringsark {
         foderKg: dam.foreslaaetKg ?? dam.fodretKg,
         pilleMm: dam.pilleMm,
         fodretKg: dam.foreslaaetKg !== null && dam.foreslaaetKg !== dam.fodretKg ? dam.fodretKg : undefined,
+        note: dam.note ?? undefined,
       }],
     })),
   }
@@ -152,6 +153,7 @@ export function TidligereSedlerPage({ farmName, onBack }: Props) {
                     <th scope="col" className="num">Fodret (kg)</th>
                     <th scope="col" className="num">Døde stk</th>
                     <th scope="col" className="num">Døde kg</th>
+                    <th scope="col">Note</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -170,6 +172,7 @@ export function TidligereSedlerPage({ farmName, onBack }: Props) {
                         <td className="num"><strong>{kg.format(dam.fodretKg)}</strong></td>
                         <td className="num">{doede ? whole.format(doede.antalStk) : '–'}</td>
                         <td className="num">{doede ? doedeKg.format(doede.biomasseKg) : '–'}</td>
+                        <td className="note">{dam.note ?? ''}</td>
                       </tr>
                     )
                   })}

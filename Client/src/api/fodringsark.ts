@@ -10,6 +10,8 @@ export type FodringsarkDag = {
   pilleMm: number | null
   /** Only on an earlier, registered day: what was actually fed, when it differs from what the sheet said. */
   fodretKg?: number
+  /** Only on an earlier, registered day: the note written when it was registered. */
+  note?: string
 }
 
 /** One pond. biomasseKg and gnsVaegtGr are its numbers now. If dage stops early or is empty, besked says why. */

@@ -30,7 +30,8 @@ public record FodringSeddelRaekke(
     decimal BiomasseKg,
     decimal? PilleMm,
     decimal? ForeslaaetKg,
-    decimal FoderKg);
+    decimal FoderKg,
+    string? Note = null);
 
 /// <summary>One pond's registered day, for its history.</summary>
 public record FodringRaekke(
@@ -40,7 +41,8 @@ public record FodringRaekke(
     decimal? ForeslaaetKg,
     decimal TilvaekstKg,
     int DoedeStk,
-    decimal DoedeKg);
+    decimal DoedeKg,
+    string? Note = null);
 
 public enum FortrydResultat
 {
@@ -151,8 +153,8 @@ public class FodringRepository(NpgsqlDataSource database) : IFodringRepository
 
             await using var fodring = new NpgsqlCommand("""
                 INSERT INTO fodring (dam_id, dato, foder_id, foder_kg, foreslaaet_kg, tilvaekst_kg, doede_stk, doede_kg, haendelse_id,
-                                     antal_stk, biomasse_kg, temp_c, pille_mm)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                     antal_stk, biomasse_kg, temp_c, pille_mm, note)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                 """, connection, transaction);
             fodring.Parameters.AddWithValue(dam.DamId);
             fodring.Parameters.AddWithValue(dato);
@@ -167,6 +169,7 @@ public class FodringRepository(NpgsqlDataSource database) : IFodringRepository
             fodring.Parameters.AddWithValue(biomasseFoer);
             fodring.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Numeric, Value = (object?)tempC ?? DBNull.Value });
             fodring.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Numeric, Value = (object?)dam.PilleMm ?? DBNull.Value });
+            fodring.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)dam.Note ?? DBNull.Value });
             await fodring.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -261,7 +264,7 @@ public class FodringRepository(NpgsqlDataSource database) : IFodringRepository
     public async Task<List<FodringRaekke>> GetForDamAsync(int dambrugId, int damId, CancellationToken cancellationToken = default)
     {
         await using var command = database.CreateCommand("""
-            SELECT f.dato, fo.fodertype, f.foder_kg, f.foreslaaet_kg, f.tilvaekst_kg, f.doede_stk, f.doede_kg
+            SELECT f.dato, fo.fodertype, f.foder_kg, f.foreslaaet_kg, f.tilvaekst_kg, f.doede_stk, f.doede_kg, f.note
             FROM fodring f
             JOIN damme d ON d.id = f.dam_id
             LEFT JOIN foder fo ON fo.id = f.foder_id
@@ -282,7 +285,8 @@ public class FodringRepository(NpgsqlDataSource database) : IFodringRepository
                 reader.IsDBNull(3) ? null : reader.GetDecimal(3),
                 reader.GetDecimal(4),
                 reader.GetInt32(5),
-                reader.GetDecimal(6)));
+                reader.GetDecimal(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
         }
         return rows;
     }
@@ -290,7 +294,7 @@ public class FodringRepository(NpgsqlDataSource database) : IFodringRepository
     public async Task<List<FodringSeddelRaekke>> GetDagAsync(int dambrugId, DateOnly dato, CancellationToken cancellationToken = default)
     {
         await using var command = database.CreateCommand("""
-            SELECT f.dam_id, d.tank, fo.fodertype, f.temp_c, f.antal_stk, f.biomasse_kg, f.pille_mm, f.foreslaaet_kg, f.foder_kg
+            SELECT f.dam_id, d.tank, fo.fodertype, f.temp_c, f.antal_stk, f.biomasse_kg, f.pille_mm, f.foreslaaet_kg, f.foder_kg, f.note
             FROM fodring f
             JOIN damme d ON d.id = f.dam_id
             LEFT JOIN foder fo ON fo.id = f.foder_id
@@ -313,7 +317,8 @@ public class FodringRepository(NpgsqlDataSource database) : IFodringRepository
                 reader.GetDecimal(5),
                 reader.IsDBNull(6) ? null : reader.GetDecimal(6),
                 reader.IsDBNull(7) ? null : reader.GetDecimal(7),
-                reader.GetDecimal(8)));
+                reader.GetDecimal(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9)));
         }
         return rows;
     }

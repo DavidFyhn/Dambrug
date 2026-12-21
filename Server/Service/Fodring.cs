@@ -47,7 +47,8 @@ public record FodringHistorikDto(
     decimal? ForeslaaetKg,
     decimal TilvaekstKg,
     int DoedeStk,
-    decimal DoedeKg);
+    decimal DoedeKg,
+    string? Note = null);
 
 /// <summary>One pond on an earlier feeding sheet: its numbers that morning, what the sheet said and what was fed.</summary>
 public record TidligereSeddelDam(
@@ -60,7 +61,8 @@ public record TidligereSeddelDam(
     decimal? GnsVaegtGr,
     decimal? PilleMm,
     decimal? ForeslaaetKg,
-    decimal FodretKg);
+    decimal FodretKg,
+    string? Note = null);
 
 /// <summary>
 /// An earlier, registered day's feeding sheet. Foerste and Sidste are the first and last registered days
@@ -151,7 +153,7 @@ public class FodringService(
         if (await dammeRepository.GetByIdAsync(dambrugId, damId, cancellationToken) is null) return null;
 
         return (await fodringRepository.GetForDamAsync(dambrugId, damId, cancellationToken))
-            .Select(r => new FodringHistorikDto(r.Dato, r.Fodertype, r.FoderKg, r.ForeslaaetKg, r.TilvaekstKg, r.DoedeStk, r.DoedeKg))
+            .Select(r => new FodringHistorikDto(r.Dato, r.Fodertype, r.FoderKg, r.ForeslaaetKg, r.TilvaekstKg, r.DoedeStk, r.DoedeKg, r.Note))
             .ToList();
     }
 
@@ -199,7 +201,7 @@ public class FodringService(
         var damme = (await fodringRepository.GetDagAsync(dambrugId, dag, cancellationToken))
             .Select(r => new TidligereSeddelDam(r.DamId, r.Tank, r.Fodertype, r.TempC, r.AntalStk, r.BiomasseKg,
                 r.AntalStk > 0 ? Math.Round(r.BiomasseKg * 1000 / r.AntalStk, 1, MidpointRounding.AwayFromZero) : null,
-                r.PilleMm, r.ForeslaaetKg, r.FoderKg))
+                r.PilleMm, r.ForeslaaetKg, r.FoderKg, r.Note))
             .ToList();
         var doede = (await haendelser.GetDoedeAsync(dambrugId, dag, dag, cancellationToken))
             .Select(d => new FodringsarkDoede(d.DamId, d.Dato, d.AntalStk, d.BiomasseKg))

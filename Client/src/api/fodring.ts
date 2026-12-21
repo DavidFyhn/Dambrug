@@ -97,6 +97,7 @@ export type FodringHistorik = {
   tilvaekstKg: number
   doedeStk: number
   doedeKg: number
+  note: string | null
 }
 
 export async function fetchFodringer(damId: number, signal?: AbortSignal): Promise<FodringHistorik[]> {
@@ -123,6 +124,7 @@ export type TidligereSeddelDam = {
   pilleMm: number | null
   foreslaaetKg: number | null
   fodretKg: number
+  note: string | null
 }
 
 /** A registered day's feeding sheet. foerste/sidste: the registered days there are (null if none). */

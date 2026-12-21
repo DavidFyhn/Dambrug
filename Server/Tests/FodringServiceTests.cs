@@ -80,6 +80,17 @@ public class FodringServiceTests
     }
 
     [Fact]
+    public async Task RegistrerDagKeepsTheNoteForAPondWithoutDeadFish()
+    {
+        var o = Lav(Today.AddDays(-1), FoderData.SampleDam());
+
+        await o.Service.RegistrerDagAsync(3, new(Today, [new(7, null, null, null, "  Uklart vand  ")]));
+
+        var dam = Assert.Single(o.Fodring.Kald[0].Damme);
+        Assert.Equal((0, "Uklart vand"), (dam.DoedeStk, dam.Note));
+    }
+
+    [Fact]
     public async Task RegistrerDagWithNothingFedAddsNoGrowth()
     {
         var o = Lav(Today.AddDays(-1), FoderData.SampleDam());
@@ -242,11 +253,11 @@ public class FodringServiceTests
     public async Task GetForDamReturnsTheRegisteredDays()
     {
         var o = Lav(Today, FoderData.SampleDam());
-        o.Fodring.Raekker.Add(new FodringRaekke(Today, "Foder 1", 0.5m, 0.63m, 0.661m, 10, 0.55m));
+        o.Fodring.Raekker.Add(new FodringRaekke(Today, "Foder 1", 0.5m, 0.63m, 0.661m, 10, 0.55m, "Uklart vand"));
 
         var rows = await o.Service.GetForDamAsync(3, 7);
 
-        Assert.Equal(new FodringHistorikDto(Today, "Foder 1", 0.5m, 0.63m, 0.661m, 10, 0.55m), Assert.Single(rows!));
+        Assert.Equal(new FodringHistorikDto(Today, "Foder 1", 0.5m, 0.63m, 0.661m, 10, 0.55m, "Uklart vand"), Assert.Single(rows!));
     }
 
     [Fact]
