@@ -1,0 +1,11 @@
+# Never send the local settings with the database password into the image.
+**/appsettings.Local.json
+**/node_modules
+**/dist
+**/bin
+**/obj
+**/TestResults
+.git
+.vs
+.vscode
+Server/Tests
